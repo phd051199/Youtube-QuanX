@@ -1,0 +1,1 @@
+export const ON_THE_GO_RESOURCES_GZIP_BASE64 = ''

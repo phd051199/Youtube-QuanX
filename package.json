@@ -1,0 +1,37 @@
+{
+  "name": "youtube",
+  "version": "1.0.0",
+  "description": "YouTube / YouTube Music enhance scripts for Quantumult X",
+  "type": "module",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "scripts": {
+    "build": "node build.mjs",
+    "build:analyze": "node build.mjs --analyze",
+    "build:proto": "protoc --ts_opt optimize_code_size --ts_out=src/protobuf --proto_path=protobuf protobuf/ump/*.proto protobuf/response/*.proto",
+    "check:proto": "npm run build:proto && git diff --exit-code -- src/protobuf",
+    "typecheck": "tsc",
+    "lint": "eslint . --max-warnings=0",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "verify": "npm run typecheck && npm run lint && npm run format:check && npm run check:proto",
+    "postinstall": "npm run build:proto"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@protobuf-ts/plugin": "^2.11.1",
+    "@protobuf-ts/protoc": "^2.11.1",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.25.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.76.0"
+  }
+}

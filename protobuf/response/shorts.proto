@@ -1,0 +1,12 @@
+syntax = "proto3";
+package youtube.response.shorts;
+
+message Shorts { repeated Entry entries = 2; }
+
+message Entry { Command command = 1; }
+
+message Command { ReelWatchEndpoint reelWatchEndpoint = 139608561; }
+
+message ReelWatchEndpoint { AdClientParams adClientParams = 16; }
+
+message AdClientParams { bool isAd = 1; }

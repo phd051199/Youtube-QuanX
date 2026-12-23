@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "paths": {
+      "@protobuf-ts/runtime": ["./src/common/protobuf-ts/runtime.ts"]
+    }
+  },
+  "include": ["src"]
+}

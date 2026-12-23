@@ -1,0 +1,11 @@
+hostname = *.googlevideo.com, youtubei.googleapis.com
+
+^https?:\/\/[\w-]+\.googlevideo\.com\/initplayback.+&oad url reject-dict
+
+^https:\/\/youtubei\.googleapis\.com\/(youtubei\/v1\/(browse|next|player|search|reel\/reel_watch_sequence|account\/get_setting|get_watch|log_event|config|guide))(\?(.*))?$ url script-response-body https://raw.githubusercontent.com/phd051199/sgmodule/master/dist/youtube.response.js
+
+^https?:\/\/[\w-]+\.googlevideo\.com\/initplayback.+&ack.* url script-response-body https://raw.githubusercontent.com/phd051199/sgmodule/master/dist/youtube.ump.js
+
+^https?:\/\/[\w-]+\.googlevideo\.com\/initplayback.+&ack.* url script-request-body https://raw.githubusercontent.com/phd051199/sgmodule/master/dist/youtube.request.js
+
+^https:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/log_event url script-request-header https://raw.githubusercontent.com/phd051199/sgmodule/master/dist/youtube.request.js

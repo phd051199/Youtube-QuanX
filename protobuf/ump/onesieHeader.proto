@@ -1,0 +1,4 @@
+syntax = "proto3";
+package youtube.ump.onesieHeader;
+
+message OnesieHeader { int32 type = 1; }

@@ -1,0 +1,27 @@
+syntax = "proto3";
+package youtube.response.player;
+
+message Player {
+  repeated AdPlacement adPlacements = 7;
+  PlayabilityStatus playabilityStatus = 2;
+  PlaybackTracking playbackTracking = 9;
+  repeated AdSlot adSlots = 68;
+}
+
+message AdPlacement {}
+
+message PlayabilityStatus {
+  BackgroundSupportedRenderer backgroundPlayerRender = 11;
+}
+
+message BackgroundSupportedRenderer {
+  BackgroundAbility backgroundAbility = 64657230;
+}
+
+message BackgroundAbility { bool active = 1; }
+
+message PlaybackTracking { Tracking pageadViewthroughconversion = 18; }
+
+message Tracking { string baseUrl = 1; }
+
+message AdSlot {}

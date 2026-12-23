@@ -1,0 +1,7 @@
+node_modules/
+*.tsbuildinfo
+.vscode/
+.DS_Store
+*.log
+.omc/
+.claude/settings.local.json

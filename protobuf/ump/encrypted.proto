@@ -1,0 +1,21 @@
+syntax = "proto3";
+package youtube.ump.encrypted;
+
+import "response/watch.proto";
+
+enum CompressionAlgorithm {
+  NONE = 0;
+  GZIP = 1;
+  BROTLI = 2;
+}
+
+message EncryptedInnertubeResponsePart {
+  bytes encryptedContent = 1;
+  bytes hmac = 2;
+  bytes iv = 3;
+  CompressionAlgorithm compressionAlgorithm = 4;
+}
+
+message OnesieInnertubeResponse {
+  repeated youtube.response.watch.Content contents = 4;
+}

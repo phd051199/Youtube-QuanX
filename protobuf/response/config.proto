@@ -1,0 +1,17 @@
+syntax = "proto3";
+package youtube.response.config;
+
+message Config { ResponseContext response_context = 1; }
+
+message ResponseContext { GlobalConfigGroup globalConfigGroup = 16; }
+
+message GlobalConfigGroup { HotConfigGroup hotConfigGroup = 7; }
+
+message HotConfigGroup { MediaHotConfig mediaHotConfig = 138536474; }
+
+message MediaHotConfig { OnesieHotConfig onesieHotConfig = 146311580; }
+
+message OnesieHotConfig {
+  bytes clientKey = 1;
+  bytes encryptKey = 2;
+}

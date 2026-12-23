@@ -1,0 +1,47 @@
+syntax = "proto3";
+package youtube.response.setting;
+
+message Setting { repeated SettingItem settingItems = 6; }
+
+message SettingItem {
+  BackgroundPlayBackSettingRenderer backgroundPlayBackSettingRenderer =
+      88478200;
+  SettingCategoryCollectionRenderer settingCategoryCollectionRenderer =
+      66930374;
+}
+
+message BackgroundPlayBackSettingRenderer {
+  bool backgroundPlayback = 2;
+  bool download = 3;
+  bool downloadQualitySelection = 9;
+  bool smartDownload = 10;
+  Icon icon = 14;
+}
+
+message SettingCategoryCollectionRenderer {
+  repeated SubSetting subSettings = 3;
+  int32 categoryId = 4;
+}
+
+message Icon { int32 iconType = 1; }
+
+message SubSetting { SettingBooleanRenderer settingBooleanRenderer = 61331416; }
+
+message SettingBooleanRenderer {
+  ServiceEndpoint enableServiceEndpoint = 5;
+  ServiceEndpoint disableServiceEndpoint = 6;
+  int32 itemId = 15;
+}
+
+message ServiceEndpoint {
+  SetClientSettingEndpoint setClientSettingEndpoint = 81212182;
+}
+
+message SetClientSettingEndpoint { SettingData settingData = 1; }
+
+message SettingData {
+  ClientSettingEnum clientSettingEnum = 1;
+  bool boolValue = 3;
+}
+
+message ClientSettingEnum { int32 item = 1; }

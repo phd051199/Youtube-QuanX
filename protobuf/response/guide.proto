@@ -1,0 +1,17 @@
+syntax = "proto3";
+package youtube.response.guide;
+
+message Guide {
+  repeated Item items = 4;
+  repeated Item offlineItems = 6;
+}
+
+message Item { MobileTopbarRenderer mobileTopbarRenderer = 123267149; }
+
+message MobileTopbarRenderer { TopbarLogo topbarLogo = 9; }
+
+message TopbarLogo { TopbarLogoRenderer topbarLogoRenderer = 95143705; }
+
+message TopbarLogoRenderer { IconImage iconImage = 1; }
+
+message IconImage { int32 iconType = 1; }
