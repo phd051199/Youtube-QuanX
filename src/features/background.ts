@@ -1,4 +1,3 @@
-import { walk } from '../common/object'
 import {
   BACKGROUND_PLAYBACK_SETTING_ITEM,
   BACKGROUND_SETTING_ICON,
@@ -12,7 +11,6 @@ import {
 import {
   BackgroundPlayBackSettingRenderer,
   SettingBooleanRenderer,
-  SettingCategoryCollectionRenderer,
   SettingItem,
   SubSetting,
   type Setting
@@ -52,10 +50,12 @@ function toggledItem(sub: SubSetting): number | undefined {
 export function injectBackgroundSetting(setting: Setting): boolean {
   let bodyChanged = false
 
-  walk(setting.settingItems, 'categoryId', node => {
-    const parent = node as unknown as SettingCategoryCollectionRenderer
-
-    if (parent.categoryId !== SETTING_CATEGORY_ID) return false
+  // SettingItem is the only message that can hold a category collection, so a
+  // typed pass over the top-level items replaces the old generic walk + cast.
+  for (const {
+    settingCategoryCollectionRenderer: parent
+  } of setting.settingItems) {
+    if (parent?.categoryId !== SETTING_CATEGORY_ID) continue
     const hasToggle = parent.subSettings.some(
       sub => toggledItem(sub) === BACKGROUND_PLAYBACK_SETTING_ITEM
     )
@@ -72,9 +72,7 @@ export function injectBackgroundSetting(setting: Setting): boolean {
       )
       bodyChanged = true
     }
-
-    return false
-  })
+  }
 
   if (
     !setting.settingItems.some(

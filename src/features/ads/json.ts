@@ -32,27 +32,23 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function isAdEntry(entry: unknown): boolean {
   if (!isObject(entry) || Array.isArray(entry)) return false
-  const reel = (entry as { reelWatchEndpoint?: unknown }).reelWatchEndpoint
+  const reel = entry.reelWatchEndpoint
 
   if (isObject(reel)) {
-    const params = (reel as { adClientParams?: unknown }).adClientParams
+    const params = reel.adClientParams
 
-    if (isObject(params) && (params as { isAd?: unknown }).isAd === true) {
-      return true
-    }
+    if (isObject(params) && params.isAd === true) return true
   }
 
-  const command = (entry as { command?: unknown }).command
+  const command = entry.command
 
   if (isObject(command)) {
-    const inner = (command as { reelWatchEndpoint?: unknown }).reelWatchEndpoint
+    const inner = command.reelWatchEndpoint
 
     if (isObject(inner)) {
-      const params = (inner as { adClientParams?: unknown }).adClientParams
+      const params = inner.adClientParams
 
-      if (isObject(params) && (params as { isAd?: unknown }).isAd === true) {
-        return true
-      }
+      if (isObject(params) && params.isAd === true) return true
     }
   }
 
@@ -124,22 +120,15 @@ export function stripAdsJson(root: unknown): boolean {
 export function grantBackgroundJson(root: unknown): boolean {
   if (!isObject(root)) return false
   const player = isObject(root.playerResponse) ? root.playerResponse : root
-  const status = (player as { playabilityStatus?: unknown }).playabilityStatus
+  const status = player.playabilityStatus
 
   if (!isObject(status)) return false
-  const render = (status as { backgroundPlayerRender?: unknown })
-    .backgroundPlayerRender
+  const render = status.backgroundPlayerRender
 
   if (isObject(render)) {
-    const ability = (render as { backgroundAbility?: unknown })
-      .backgroundAbility
+    const ability = render.backgroundAbility
 
-    if (
-      isObject(ability) &&
-      (ability as { active?: unknown }).active === true
-    ) {
-      return false
-    }
+    if (isObject(ability) && ability.active === true) return false
   }
 
   status.backgroundPlayerRender = {

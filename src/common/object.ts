@@ -1,5 +1,8 @@
 export type Node = Record<string, unknown>
 
+/** Anything the walkers descend into: a JSON object or an array of them. */
+export type Json = Node | Json[]
+
 export function removeWhere<T>(
   items: T[],
   drop: (item: T) => boolean
@@ -22,7 +25,7 @@ export function removeWhere<T>(
   return true
 }
 
-export function isTraversable(value: unknown): value is Node {
+export function isTraversable(value: unknown): value is Json {
   return (
     value != null && typeof value === 'object' && !ArrayBuffer.isView(value)
   )
@@ -32,7 +35,7 @@ export function walkObjects(
   root: unknown,
   visit: (item: Node) => boolean | void
 ): boolean {
-  const stack: Node[] = isTraversable(root) ? [root] : []
+  const stack: Json[] = isTraversable(root) ? [root] : []
 
   while (stack.length > 0) {
     const item = stack.pop()!

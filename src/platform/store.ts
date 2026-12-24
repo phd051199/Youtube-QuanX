@@ -1,13 +1,13 @@
 import { ADS_VERSION, DEFAULT_BLACK_EML, STORAGE } from '../constants'
 import type { AppKey } from './runtime'
 
-export function readJSON<T>(key: string): T | undefined {
+export function readJSON(key: string): unknown {
   const raw = $prefs.valueForKey(key)
 
   if (!raw) return undefined
 
   try {
-    return JSON.parse(raw) as T
+    return JSON.parse(raw) as unknown
   } catch {
     console.log(`YouTube: discarding unreadable ${key}`)
 
@@ -49,7 +49,7 @@ function stringSet(value: unknown): Set<string> {
 }
 
 export function loadKeys(): KeyConfigMap {
-  const stored = asRecord(readJSON<unknown>(STORAGE.config))
+  const stored = asRecord(readJSON(STORAGE.config))
 
   if (!stored) return {}
   const keys: KeyConfigMap = {}
@@ -98,7 +98,7 @@ export function createAdCache(stored?: unknown): AdCache {
 }
 
 export function loadAdCache(): AdCache {
-  const record = asRecord(readJSON<unknown>(STORAGE.ads))
+  const record = asRecord(readJSON(STORAGE.ads))
 
   return createAdCache(record?.version === ADS_VERSION ? record : undefined)
 }

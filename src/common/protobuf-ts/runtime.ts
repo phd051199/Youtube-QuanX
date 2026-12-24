@@ -161,7 +161,10 @@ class BinaryReader {
 
     switch (wireType) {
       case 0:
-        while (this.buf[this.pos++] & 0x80);
+        do {
+          if (this.pos >= this.len) throw new RangeError('premature EOF')
+        } while (this.buf[this.pos++] & 0x80)
+
         break
       case 1:
         this.pos += 8

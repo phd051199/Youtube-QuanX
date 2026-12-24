@@ -126,7 +126,7 @@ export interface DispatchInput {
 
 export interface DispatchResult {
   known: boolean
-  body?: Uint8Array
+  body: Uint8Array | undefined
 }
 
 export function dispatch({
@@ -136,8 +136,8 @@ export function dispatch({
 }: DispatchInput): DispatchResult {
   const route = ROUTES.get(routeSegment(routePath(url)))
 
-  if (!route) return { known: false }
-  if (bodyBytes == null) return { known: true }
+  if (!route) return { known: false, body: undefined }
+  if (bodyBytes == null) return { known: true, body: undefined }
 
   return { known: true, body: route.run(bodyBytes, ctx) }
 }

@@ -1,3 +1,20 @@
+// Host contract: everything the bundle may touch outside the ES lib comes from
+// Quantumult X. `lib: ESNext` + `types: []` keeps DOM and @types/node out, so a
+// stray `window` / `Buffer` / `process` fails typecheck instead of at runtime.
+
+declare const console: {
+  log(...values: unknown[]): void
+}
+
+declare class TextEncoder {
+  encode(input?: string): Uint8Array
+}
+
+declare class TextDecoder {
+  constructor(label?: string, options?: { ignoreBOM?: boolean })
+  decode(input?: Uint8Array): string
+}
+
 declare interface QxRequest {
   url: string
   headers: Record<string, string>
