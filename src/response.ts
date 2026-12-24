@@ -1,3 +1,4 @@
+import { rewrittenHeaders } from './common/headers'
 import {
   appKey,
   done,
@@ -7,7 +8,7 @@ import {
   response,
   runEntry
 } from './platform/runtime'
-import { createCtx, saveAdCache } from './platform/store'
+import { createCtx } from './platform/store'
 import { dispatch } from './routes/response'
 
 runEntry(() => {
@@ -17,12 +18,14 @@ runEntry(() => {
     bodyBytes: response.bodyBytes,
     ctx
   })
-  saveAdCache(ctx.ads)
+
+  ctx.flush()
+
   if (!known) {
     notify('YouTube Enhance', 'Script needs an update', 'Update all resources')
     exit()
   } else if (body) {
-    done({ bodyBytes: body })
+    done({ headers: rewrittenHeaders(response.headers), bodyBytes: body })
   } else {
     exit()
   }

@@ -16,14 +16,6 @@ export interface Next {
      */
     onResponseReceivedAction?: Content$;
     /**
-     * @generated from protobuf field: youtube.response.next.PlayerOverlays playerOverlays = 14
-     */
-    playerOverlays?: PlayerOverlays;
-    /**
-     * @generated from protobuf field: repeated youtube.response.next.EngagementPanel engagementPanels = 25
-     */
-    engagementPanels: EngagementPanel[];
-    /**
      * @generated from protobuf field: bytes frameworkUpdates = 777
      */
     frameworkUpdates: Uint8Array;
@@ -46,46 +38,12 @@ export interface NextResult {
      */
     content?: Content$;
 }
-/**
- * @generated from protobuf message youtube.response.next.PlayerOverlays
- */
-export interface PlayerOverlays {
-    /**
-     * @generated from protobuf field: youtube.response.next.PlayerOverlayRenderer renderer = 78882851
-     */
-    renderer?: PlayerOverlayRenderer;
-}
-/**
- * @generated from protobuf message youtube.response.next.PlayerOverlayRenderer
- */
-export interface PlayerOverlayRenderer {
-    /**
-     * @generated from protobuf field: bytes overflowMenu = 2
-     */
-    overflowMenu: Uint8Array;
-}
-/**
- * @generated from protobuf message youtube.response.next.EngagementPanel
- */
-export interface EngagementPanel {
-    /**
-     * @generated from protobuf field: youtube.response.next.EngagementPanelRenderer renderer = 138681066
-     */
-    renderer?: EngagementPanelRenderer;
-}
-/**
- * @generated from protobuf message youtube.response.next.EngagementPanelRenderer
- */
-export interface EngagementPanelRenderer {
-}
 // @generated message type with reflection information, may provide speed optimized methods
 class Next$Type extends MessageType<Next> {
     constructor() {
         super("youtube.response.next.Next", [
             { no: 7, name: "content", kind: "message", T: () => Content },
             { no: 8, name: "onResponseReceivedAction", kind: "message", T: () => Content$ },
-            { no: 14, name: "playerOverlays", kind: "message", T: () => PlayerOverlays },
-            { no: 25, name: "engagementPanels", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => EngagementPanel },
             { no: 777, name: "frameworkUpdates", kind: "scalar", T: 12 /*ScalarType.BYTES*/ }
         ]);
     }
@@ -118,49 +76,3 @@ class NextResult$Type extends MessageType<NextResult> {
  * @generated MessageType for protobuf message youtube.response.next.NextResult
  */
 export const NextResult = new NextResult$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class PlayerOverlays$Type extends MessageType<PlayerOverlays> {
-    constructor() {
-        super("youtube.response.next.PlayerOverlays", [
-            { no: 78882851, name: "renderer", kind: "message", T: () => PlayerOverlayRenderer }
-        ]);
-    }
-}
-/**
- * @generated MessageType for protobuf message youtube.response.next.PlayerOverlays
- */
-export const PlayerOverlays = new PlayerOverlays$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class PlayerOverlayRenderer$Type extends MessageType<PlayerOverlayRenderer> {
-    constructor() {
-        super("youtube.response.next.PlayerOverlayRenderer", [
-            { no: 2, name: "overflowMenu", kind: "scalar", T: 12 /*ScalarType.BYTES*/ }
-        ]);
-    }
-}
-/**
- * @generated MessageType for protobuf message youtube.response.next.PlayerOverlayRenderer
- */
-export const PlayerOverlayRenderer = new PlayerOverlayRenderer$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class EngagementPanel$Type extends MessageType<EngagementPanel> {
-    constructor() {
-        super("youtube.response.next.EngagementPanel", [
-            { no: 138681066, name: "renderer", kind: "message", T: () => EngagementPanelRenderer }
-        ]);
-    }
-}
-/**
- * @generated MessageType for protobuf message youtube.response.next.EngagementPanel
- */
-export const EngagementPanel = new EngagementPanel$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class EngagementPanelRenderer$Type extends MessageType<EngagementPanelRenderer> {
-    constructor() {
-        super("youtube.response.next.EngagementPanelRenderer", []);
-    }
-}
-/**
- * @generated MessageType for protobuf message youtube.response.next.EngagementPanelRenderer
- */
-export const EngagementPanelRenderer = new EngagementPanelRenderer$Type();

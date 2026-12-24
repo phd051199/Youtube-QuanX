@@ -1,4 +1,5 @@
 import { utf8Decode, utf8Encode } from '../../common/bytes'
+import { LimitExceeded, MAX_BODY_BYTES, MAX_DEPTH, MAX_FIELDS } from '../limits'
 
 const WireType = {
   Varint: 0,
@@ -65,13 +66,16 @@ export const UnknownFieldHandler = {
     data: Uint8Array
   ): void {
     let container = message[UNKNOWN]
+
     if (!Array.isArray(container)) {
       container = message[UNKNOWN] = []
     }
+
     container.push({ no: fieldNo, wireType, data })
   },
   list(message: any): UnknownField[] {
     const list = message?.[UNKNOWN]
+
     return Array.isArray(list) ? list : EMPTY_UNKNOWN_FIELDS
   }
 }
@@ -79,21 +83,38 @@ export const UnknownFieldHandler = {
 class BinaryReader {
   pos = 0
   readonly len: number
+  fields = 0
+  depth = 0
 
   constructor(readonly buf: Uint8Array) {
     this.len = buf.length
   }
 
+  countField(): void {
+    if (++this.fields > MAX_FIELDS) throw new LimitExceeded('field count')
+  }
+
+  enter(): void {
+    if (++this.depth > MAX_DEPTH) throw new LimitExceeded('message depth')
+  }
+
+  leave(): void {
+    this.depth--
+  }
+
   private varint(): number {
     let result = 0
     let shift = 0
+
     for (let i = 0; i < 10; i++) {
       const b = this.buf[this.pos++]
+
       if (b === undefined) throw new RangeError('premature EOF')
       result |= (b & 0x7f) << shift
       if ((b & 0x80) === 0) return result >>> 0
       shift += 7
     }
+
     throw new Error('invalid varint')
   }
 
@@ -107,21 +128,27 @@ class BinaryReader {
 
   bool(): boolean {
     let value = 0
+
     for (let i = 0; i < 10; i++) {
       const b = this.buf[this.pos++]
+
       if (b === undefined) throw new RangeError('premature EOF')
       value |= b & 0x7f
       if ((b & 0x80) === 0) return value !== 0
     }
+
     throw new Error('invalid varint')
   }
 
   bytes(): Uint8Array {
     const length = this.uint32()
     const end = this.pos + length
+
     if (end > this.len) throw new RangeError('premature EOF')
     const out = this.buf.subarray(this.pos, end)
+
     this.pos = end
+
     return out
   }
 
@@ -131,6 +158,7 @@ class BinaryReader {
 
   skip(wireType: number): Uint8Array {
     const start = this.pos
+
     switch (wireType) {
       case 0:
         while (this.buf[this.pos++] & 0x80);
@@ -138,27 +166,36 @@ class BinaryReader {
       case 1:
         this.pos += 8
         break
+
       case 2: {
         const length = this.uint32()
+
         this.pos += length
         break
       }
+
       case 5:
         this.pos += 4
         break
+
       case 3: {
         for (;;) {
           const tag = this.uint32()
           const wt = tag & 7
+
           if (wt === 4) break
           this.skip(wt)
         }
+
         break
       }
+
       default:
         throw new Error('cant skip wire type ' + wireType)
     }
+
     if (this.pos > this.len) throw new RangeError('premature EOF')
+
     return this.buf.subarray(start, this.pos)
   }
 }
@@ -193,10 +230,12 @@ function readScalar(reader: BinaryReader, type: number): any {
 
 function varintSize(value: number): number {
   const v = value >>> 0
+
   if (v < 0x80) return 1
   if (v < 0x4000) return 2
   if (v < 0x200000) return 3
   if (v < 0x10000000) return 4
+
   return 5
 }
 
@@ -210,11 +249,14 @@ function fieldType(field: FieldInfo): any {
 
 function writeVarint(out: Uint8Array, pos: number, value: number): number {
   let v = value >>> 0
+
   while (v > 0x7f) {
     out[pos++] = (v & 0x7f) | 0x80
     v >>>= 7
   }
+
   out[pos++] = v
+
   return pos
 }
 
@@ -229,16 +271,20 @@ function writeTag(
 
 function writeInt32(out: Uint8Array, pos: number, value: number): number {
   if (value >= 0) return writeVarint(out, pos, value)
+
   for (let i = 0; i < 9; i++) {
     out[pos++] = (value & 0x7f) | 0x80
     value >>= 7
   }
+
   out[pos++] = 1
+
   return pos
 }
 
 function int32Size(value: number): number {
   if (value >= 0) return varintSize(value)
+
   return 10
 }
 
@@ -251,22 +297,31 @@ function scalarSize(
   switch (type) {
     case ScalarType.STRING: {
       const n = utf8Length(value)
+
       if (n === 0 && !emitDefault) return 0
+
       return tag + varintSize(n) + n
     }
+
     case ScalarType.BYTES: {
       const n = value ? value.byteLength : 0
+
       if (n === 0 && !emitDefault) return 0
+
       return tag + varintSize(n) + n
     }
+
     case ScalarType.BOOL:
       if (value === false && !emitDefault) return 0
+
       return tag + 1
     case ScalarType.INT32:
       if (value === 0 && !emitDefault) return 0
+
       return tag + int32Size(value)
     default:
       if (value === 0 && !emitDefault) return 0
+
       return tag + varintSize(value)
   }
 }
@@ -282,44 +337,56 @@ function writeScalarTo(
   switch (type) {
     case ScalarType.STRING: {
       const chunk = utf8Encode(value)
+
       if (chunk.length === 0 && !emitDefault) return pos
       pos = writeVarint(out, pos, tag | WireType.LengthDelimited)
       pos = writeVarint(out, pos, chunk.length)
       out.set(chunk, pos)
+
       return pos + chunk.length
     }
+
     case ScalarType.BYTES: {
       const n = value ? value.byteLength : 0
+
       if (n === 0 && !emitDefault) return pos
       pos = writeVarint(out, pos, tag | WireType.LengthDelimited)
       pos = writeVarint(out, pos, n)
       out.set(value, pos)
+
       return pos + n
     }
+
     case ScalarType.BOOL:
       if (value === false && !emitDefault) return pos
       pos = writeVarint(out, pos, tag | WireType.Varint)
       out[pos++] = value ? 1 : 0
+
       return pos
     case ScalarType.INT32:
       if (value === 0 && !emitDefault) return pos
       pos = writeVarint(out, pos, tag | WireType.Varint)
+
       return writeInt32(out, pos, value)
     default:
       if (value === 0 && !emitDefault) return pos
       pos = writeVarint(out, pos, tag | WireType.Varint)
+
       return writeVarint(out, pos, value)
   }
 }
 
 function utf8Length(str: string): number {
   let n = 0
+
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i)
+
     if (code < 0x80) n += 1
     else if (code < 0x800) n += 2
     else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
       const next = str.charCodeAt(i + 1)
+
       if (next >= 0xdc00 && next <= 0xdfff) {
         n += 4
         i++
@@ -328,6 +395,7 @@ function utf8Length(str: string): number {
       }
     } else n += 3
   }
+
   return n
 }
 
@@ -345,6 +413,7 @@ export class MessageType<T extends object> {
     this.typeName = typeName
     this.fields = fields.map(field => {
       const tag = (field.no << 3) >>> 0
+
       return {
         ...field,
         localName: field.localName ?? lowerCamelCase(field.name),
@@ -360,8 +429,10 @@ export class MessageType<T extends object> {
 
   create(value?: Partial<T>): T {
     const message: any = {}
+
     for (const field of this.fields) {
       const name = field.localName!
+
       if (field.repeat) {
         message[name] = []
       } else if (field.kind === 'message') {
@@ -372,7 +443,9 @@ export class MessageType<T extends object> {
         message[name] = scalarDefault(field.T)
       }
     }
+
     if (value !== undefined) this.mergePartial(message, value)
+
     return message as T
   }
 
@@ -380,9 +453,12 @@ export class MessageType<T extends object> {
     for (const field of this.fields) {
       const name = field.localName!
       const value = source[name]
+
       if (value === undefined) continue
+
       if (field.repeat) {
         const arr: any[] = (target[name] = [])
+
         for (const item of value) {
           arr.push(
             field.kind === 'message' ? fieldType(field).create(item) : item
@@ -390,6 +466,7 @@ export class MessageType<T extends object> {
         }
       } else if (field.kind === 'message') {
         const T = fieldType(field)
+
         target[name] =
           target[name] === undefined
             ? T.create(value)
@@ -401,35 +478,46 @@ export class MessageType<T extends object> {
   }
 
   fromBinary(data: Uint8Array): T {
+    if (data.length > MAX_BODY_BYTES) throw new LimitExceeded('body size')
     const reader = new BinaryReader(data)
+
     return this.internalBinaryRead(reader, reader.len)
   }
 
   toBinary(message: T): Uint8Array {
     const out = new Uint8Array(this.sizeOf(message))
+
     this.writeTo(message, out, 0)
+
     return out
   }
 
   sizeOf(message: any): number {
     let size = 0
+
     for (const field of this.sorted) {
       const value = message[field.localName!]
+
       if (value === undefined) continue
+
       if (field.kind === 'message') {
         const T = fieldType(field)
         const tag = field._tagSize!
+
         if (field.repeat) {
           for (const item of value) {
             const n = T.sizeOf(item)
+
             size += tag + varintSize(n) + n
           }
         } else {
           const n = T.sizeOf(value)
+
           size += tag + varintSize(n) + n
         }
       } else if (field.kind === 'enum') {
         const tag = field._tagSize!
+
         if (field.repeat) {
           for (const item of value) size += tag + varintSize(item | 0)
         } else if (value !== 0) {
@@ -442,38 +530,48 @@ export class MessageType<T extends object> {
         size += scalarSize(field.T, field._tagSize!, value, false)
       }
     }
+
     const unknown: UnknownField[] | undefined = message[UNKNOWN]
+
     if (unknown) {
       for (const field of unknown) {
         size += tagSize(field.no) + field.data.length
       }
     }
+
     message[SIZE] = size
+
     return size
   }
 
   writeTo(message: any, out: Uint8Array, pos: number): number {
     for (const field of this.sorted) {
       const value = message[field.localName!]
+
       if (value === undefined) continue
+
       if (field.kind === 'message') {
         const T = fieldType(field)
         const tag = field._tag!
+
         if (field.repeat) {
           for (const item of value) {
             pos = writeVarint(out, pos, tag | WireType.LengthDelimited)
             const n = item[SIZE] ?? T.sizeOf(item)
+
             pos = writeVarint(out, pos, n)
             pos = T.writeTo(item, out, pos)
           }
         } else {
           pos = writeVarint(out, pos, tag | WireType.LengthDelimited)
           const n = value[SIZE] ?? T.sizeOf(value)
+
           pos = writeVarint(out, pos, n)
           pos = T.writeTo(value, out, pos)
         }
       } else if (field.kind === 'enum') {
         const tag = field._tag!
+
         if (field.repeat) {
           for (const item of value) {
             pos = writeVarint(out, pos, tag | WireType.Varint)
@@ -491,7 +589,9 @@ export class MessageType<T extends object> {
         pos = writeScalarTo(out, pos, field.T, field._tag!, value, false)
       }
     }
+
     const unknown: UnknownField[] | undefined = message[UNKNOWN]
+
     if (unknown) {
       for (const field of unknown) {
         pos = writeTag(out, pos, field.no, field.wireType)
@@ -499,19 +599,35 @@ export class MessageType<T extends object> {
         pos += field.data.length
       }
     }
+
     return pos
   }
 
   internalBinaryRead(reader: BinaryReader, length: number, target?: any): T {
     const message: any = target ?? this.create()
     const end = reader.pos + length
+
+    if (end > reader.len) throw new RangeError('premature EOF')
+    reader.enter()
+
+    try {
+      return this.readFields(reader, end, message)
+    } finally {
+      reader.leave()
+    }
+  }
+
+  private readFields(reader: BinaryReader, end: number, message: any): T {
     while (reader.pos < end) {
+      reader.countField()
       const tag = reader.uint32()
       const fieldNo = tag >>> 3
       const wireType = tag & 7
       const field = this.byNo.get(fieldNo)
+
       if (!field) {
         const raw = reader.skip(wireType)
+
         UnknownFieldHandler.onRead(
           this.typeName,
           message,
@@ -521,10 +637,13 @@ export class MessageType<T extends object> {
         )
         continue
       }
+
       const name = field.localName!
+
       if (field.kind === 'message') {
         const T = fieldType(field)
         const len = reader.uint32()
+
         if (field.repeat) {
           message[name].push(T.internalBinaryRead(reader, len))
         } else {
@@ -532,6 +651,7 @@ export class MessageType<T extends object> {
         }
       } else if (field.kind === 'enum') {
         const value = reader.int32()
+
         if (field.repeat) message[name].push(value)
         else message[name] = value
       } else {
@@ -543,16 +663,19 @@ export class MessageType<T extends object> {
         ) {
           const len = reader.uint32()
           const stop = reader.pos + len
+
           while (reader.pos < stop) {
             message[name].push(readScalar(reader, field.T))
           }
         } else {
           const value = readScalar(reader, field.T)
+
           if (field.repeat) message[name].push(value)
           else message[name] = value
         }
       }
     }
+
     return message as T
   }
 }

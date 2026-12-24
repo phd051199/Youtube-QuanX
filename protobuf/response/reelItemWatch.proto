@@ -1,0 +1,6 @@
+syntax = "proto3";
+package youtube.response.reelItemWatch;
+
+import "response/player.proto";
+
+message ReelItemWatch { youtube.response.player.Player playerResponse = 4; }

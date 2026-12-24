@@ -1,3 +1,9 @@
+import { walk } from '../common/object'
+import {
+  BACKGROUND_PLAYBACK_SETTING_ITEM,
+  BACKGROUND_SETTING_ICON,
+  SETTING_CATEGORY_ID
+} from '../constants'
 import {
   BackgroundAbility,
   BackgroundSupportedRenderer,
@@ -11,22 +17,19 @@ import {
   SubSetting,
   type Setting
 } from '../protobuf/response/setting'
-import {
-  BACKGROUND_PLAYBACK_SETTING_ITEM,
-  BACKGROUND_SETTING_ICON,
-  SETTING_CATEGORY_ID
-} from '../constants'
-import { walk } from '../common/object'
 
 export function grantBackgroundPlayback(player: Player): boolean {
   const status = player.playabilityStatus
+
   if (status?.backgroundPlayerRender?.backgroundAbility?.active === true) {
     return false
   }
+
   if (!status) return false
   status.backgroundPlayerRender = BackgroundSupportedRenderer.create({
     backgroundAbility: BackgroundAbility.create({ active: true })
   })
+
   return true
 }
 
@@ -48,12 +51,15 @@ function toggledItem(sub: SubSetting): number | undefined {
 
 export function injectBackgroundSetting(setting: Setting): boolean {
   let bodyChanged = false
+
   walk(setting.settingItems, 'categoryId', node => {
     const parent = node as unknown as SettingCategoryCollectionRenderer
+
     if (parent.categoryId !== SETTING_CATEGORY_ID) return false
     const hasToggle = parent.subSettings.some(
       sub => toggledItem(sub) === BACKGROUND_PLAYBACK_SETTING_ITEM
     )
+
     if (!hasToggle) {
       parent.subSettings.push(
         SubSetting.create({
@@ -66,8 +72,10 @@ export function injectBackgroundSetting(setting: Setting): boolean {
       )
       bodyChanged = true
     }
+
     return false
   })
+
   if (
     !setting.settingItems.some(
       item => item.backgroundPlayBackSettingRenderer != null
@@ -87,5 +95,6 @@ export function injectBackgroundSetting(setting: Setting): boolean {
     )
     bodyChanged = true
   }
+
   return bodyChanged
 }

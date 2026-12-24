@@ -1,4 +1,13 @@
-import { gzipSync, gunzipSync } from 'fflate'
+import { gzipSync, Gunzip } from 'fflate'
+
+import { bytesEqual } from '../common/bytes'
+import { aesCtr, hmacSha256 } from '../common/crypto'
+import {
+  LimitExceeded,
+  MAX_BODY_BYTES,
+  MAX_GZIP_BYTES,
+  MAX_UMP_FRAMES
+} from '../common/limits'
 import {
   AES_KEY_BYTES,
   GZIP_FAST,
@@ -6,7 +15,6 @@ import {
   PART_ENCRYPTED,
   PART_HEADER
 } from '../constants'
-import { aesCtr, hmacSha256 } from '../common/crypto'
 import {
   CompressionAlgorithm,
   EncryptedInnertubeResponsePart
@@ -35,38 +43,54 @@ export class UmpReader {
   }
 
   private readU8(): number {
+    if (this.offset >= this.buffer.length) {
+      throw new Error('Truncated UMP part')
+    }
+
     return this.buffer[this.offset++]
   }
 
   private readVarInt(): number {
     const first = this.readU8()
     let size = 0
+
     for (let i = 1; i <= 5; i++) {
       if ((first & (128 >> (i - 1))) === 0) {
         size = i
         break
       }
     }
+
     if (size < 1 || size > 5) throw new Error('Invalid size')
 
     let value = 0
     let shift = 0
+
     if (size !== 5) {
       shift = 8 - size
       value |= first & ((1 << shift) - 1)
     }
+
     for (let i = 1; i < size; i++) {
       value |= this.readU8() << shift
       shift += 8
     }
+
     return value
   }
 
   readPart(): UmpPart {
     const type = this.readVarInt()
     const length = this.readVarInt()
+
+    if (length > this.buffer.length - this.offset) {
+      throw new LimitExceeded('UMP part length')
+    }
+
     const data = this.buffer.subarray(this.offset, this.offset + length)
+
     this.offset += length
+
     return { type, data }
   }
 }
@@ -76,6 +100,7 @@ function umpVarintSize(value: number): number {
   if (value < 1 << 14) return 2
   if (value < 1 << 21) return 3
   if (value < 1 << 28) return 4
+
   return 5
 }
 
@@ -85,6 +110,7 @@ export class UmpWriter {
 
   constructor(initialCapacity = 1024, prefix?: Uint8Array) {
     this.buffer = new Uint8Array(initialCapacity)
+
     if (prefix) {
       this.buffer.set(prefix)
       this.length = prefix.length
@@ -96,6 +122,7 @@ export class UmpWriter {
       const next = new Uint8Array(
         Math.max(this.buffer.length * 2, this.length + size)
       )
+
       next.set(this.buffer)
       this.buffer = next
     }
@@ -104,6 +131,7 @@ export class UmpWriter {
   private writeVarIntAt(value: number, size: number): void {
     const buffer = this.buffer
     let pos = this.length
+
     if (size === 1) {
       buffer[pos++] = value
     } else if (size === 2) {
@@ -125,12 +153,14 @@ export class UmpWriter {
       buffer[pos++] = (value >> 16) & 255
       buffer[pos++] = value >> 24
     }
+
     this.length = pos
   }
 
   writePart(part: UmpPart): void {
     const typeSize = umpVarintSize(part.type)
     const lengthSize = umpVarintSize(part.data.length)
+
     this.expand(typeSize + lengthSize + part.data.length)
     this.writeVarIntAt(part.type, typeSize)
     this.writeVarIntAt(part.data.length, lengthSize)
@@ -162,11 +192,48 @@ class OnesieCipher {
   }
 }
 
+export class UnsupportedCompression extends Error {
+  constructor(name: string) {
+    super(`Unsupported compression: ${name}`)
+    this.name = 'UnsupportedCompression'
+  }
+}
+
+const GUNZIP_CHUNK_BYTES = 4 << 10
+
+function gunzipBounded(data: Uint8Array, limit: number): Uint8Array {
+  const chunks: Uint8Array[] = []
+  let total = 0
+  const stream = new Gunzip(chunk => {
+    if (chunk.length === 0) return
+    total += chunk.length
+    if (total > limit) throw new LimitExceeded('body size')
+    chunks.push(chunk)
+  })
+
+  for (let offset = 0; offset < data.length; offset += GUNZIP_CHUNK_BYTES) {
+    const end = Math.min(offset + GUNZIP_CHUNK_BYTES, data.length)
+
+    stream.push(data.subarray(offset, end), end === data.length)
+  }
+
+  const plain = new Uint8Array(total)
+  let at = 0
+
+  for (const chunk of chunks) {
+    plain.set(chunk, at)
+    at += chunk.length
+  }
+
+  return plain
+}
+
 function isGzipped(
   payload: Uint8Array,
   algorithm: CompressionAlgorithm
 ): boolean {
   if (algorithm === CompressionAlgorithm.GZIP) return true
+
   return (
     algorithm === CompressionAlgorithm.NONE &&
     payload.length >= 2 &&
@@ -183,15 +250,27 @@ function processOnesiePart(
   const part = EncryptedInnertubeResponsePart.fromBinary(partBytes)
   const payload = cipher.decrypt(part)
   const algorithm = part.compressionAlgorithm
+
   if (algorithm === CompressionAlgorithm.BROTLI) {
-    throw new Error('Unsupported compression: BROTLI')
+    throw new UnsupportedCompression('BROTLI')
   }
+
   const gzipped = isGzipped(payload, algorithm)
-  const plain = gzipped ? gunzipSync(payload) : payload
+
+  if (gzipped && payload.length > MAX_GZIP_BYTES) {
+    throw new LimitExceeded('gzip payload')
+  }
+
+  const plain = gzipped ? gunzipBounded(payload, MAX_BODY_BYTES) : payload
+
+  if (plain.length > MAX_BODY_BYTES) throw new LimitExceeded('body size')
   const rewritten = handler(plain)
-  if (rewritten === plain) return partBytes
+
+  if (rewritten === plain || bytesEqual(rewritten, plain)) return partBytes
   const recompressed = gzipped ? gzipSync(rewritten, GZIP_FAST) : rewritten
+
   cipher.encrypt(part, recompressed)
+
   return EncryptedInnertubeResponsePart.toBinary(part)
 }
 
@@ -205,20 +284,27 @@ export function rewriteUmpStream(
   let writer: UmpWriter | undefined
   let inOnesie = false
 
+  let frames = 0
+
   while (reader.hasNext()) {
+    if (++frames > MAX_UMP_FRAMES) throw new LimitExceeded('UMP frame count')
     const partStart = reader.position()
     const part = reader.readPart()
+
     if (part.type === PART_HEADER) {
       inOnesie = OnesieHeader.fromBinary(part.data).type === HEADER_TYPE_ONESIE
     } else if (part.type === PART_ENCRYPTED && inOnesie) {
       const rewritten = processOnesiePart(part.data, cipher, handler)
+
       inOnesie = false
+
       if (rewritten !== part.data) {
         writer ??= new UmpWriter(body.length, body.subarray(0, partStart))
         writer.writePart({ type: part.type, data: rewritten })
         continue
       }
     }
+
     if (writer) writer.writePart(part)
   }
 

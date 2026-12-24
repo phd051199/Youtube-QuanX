@@ -1,0 +1,14 @@
+syntax = "proto3";
+package youtube.response.resolveUrl;
+
+import "response/player.proto";
+
+message ResolveUrl { Endpoint endpoint = 2; }
+
+message Endpoint { NavigationWatch watch = 48687757; }
+
+message NavigationWatch { EmbeddedPlayer embedded = 68146959; }
+
+message EmbeddedPlayer { EmbeddedPlayerBody response = 68202535; }
+
+message EmbeddedPlayerBody { youtube.response.player.Player player = 1; }

@@ -1,23 +1,30 @@
-import type { Ctx } from '../platform/store'
+import { utf8Decode, utf8Encode } from '../common/bytes'
+import { MAX_BODY_BYTES } from '../common/limits'
 import type { MessageType } from '../common/protobuf-ts/runtime'
+import { routePath, routeSegment } from '../common/url'
+import { grantBackgroundJson, stripAdsJson } from '../features/ads/json'
+import { dropShortsAds } from '../features/ads/strip'
+import { injectBackgroundSetting } from '../features/background'
+import { setPremiumLogo } from '../features/guide'
+import { captureOnesieKeys } from '../features/onesie'
+import type { Ctx } from '../platform/store'
 import { Browse } from '../protobuf/response/browse'
 import { Config } from '../protobuf/response/config'
 import { Guide } from '../protobuf/response/guide'
 import { Next } from '../protobuf/response/next'
 import { Player } from '../protobuf/response/player'
+import { ReelItemWatch } from '../protobuf/response/reelItemWatch'
+import { ResolveUrl } from '../protobuf/response/resolveUrl'
 import { Search } from '../protobuf/response/search'
 import { Setting } from '../protobuf/response/setting'
 import { Shorts } from '../protobuf/response/shorts'
 import { Watch } from '../protobuf/response/watch'
-import { dropShortsAds } from '../features/ads/strip'
-import { injectBackgroundSetting } from '../features/background'
-import { setPremiumLogo } from '../features/guide'
-import { captureOnesieKeys } from '../features/onesie'
-import { routePath, routeSegment } from '../common/url'
 import {
   treatFeed,
   treatNext,
   treatPlayer,
+  treatReelItemWatch,
+  treatResolveUrl,
   treatWatch,
   type Transform
 } from './transforms'
@@ -26,15 +33,64 @@ interface Route {
   run(body: Uint8Array, ctx: Ctx): Uint8Array | undefined
 }
 
+const JSON_START = 0x7b
+
+function looksLikeJson(body: Uint8Array): boolean {
+  for (let i = 0; i < body.length && i < 16; i++) {
+    const byte = body[i]
+
+    if (byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d) {
+      continue
+    }
+
+    return byte === JSON_START
+  }
+
+  return false
+}
+
+function jsonRoute(transform: (root: unknown) => boolean): Route {
+  return {
+    run(body) {
+      if (body.length > MAX_BODY_BYTES) return undefined
+      let parsed: unknown
+
+      try {
+        parsed = JSON.parse(utf8Decode(body))
+      } catch {
+        return undefined
+      }
+
+      if (!transform(parsed)) return undefined
+
+      return utf8Encode(JSON.stringify(parsed))
+    }
+  }
+}
+
 function route<M extends object>(
   type: MessageType<M>,
-  transform: Transform<M>
+  transform: Transform<M>,
+  json?: (root: unknown) => boolean
 ): Route {
-  return {
+  const binary: Route = {
     run(body, ctx) {
       const message = type.fromBinary(body)
+
       if (!transform(message, ctx)) return undefined
+
       return type.toBinary(message)
+    }
+  }
+
+  if (!json) return binary
+  const jsonPath = jsonRoute(json)
+
+  return {
+    run(body, ctx) {
+      return looksLikeJson(body)
+        ? jsonPath.run(body, ctx)
+        : binary.run(body, ctx)
     }
   }
 }
@@ -42,9 +98,19 @@ function route<M extends object>(
 const ROUTES = new Map<string, Route>([
   ['browse', route(Browse, treatFeed)],
   ['next', route(Next, treatNext)],
-  ['player', route(Player, treatPlayer)],
+  [
+    'player',
+    route(Player, treatPlayer, root => {
+      const ads = stripAdsJson(root)
+      const background = grantBackgroundJson(root)
+
+      return ads || background
+    })
+  ],
   ['search', route(Search, treatFeed)],
   ['reel_watch_sequence', route(Shorts, dropShortsAds)],
+  ['reel_item_watch', route(ReelItemWatch, treatReelItemWatch)],
+  ['resolve_url', route(ResolveUrl, treatResolveUrl)],
   ['get_setting', route(Setting, injectBackgroundSetting)],
   ['get_watch', route(Watch, treatWatch)],
   ['guide', route(Guide, setPremiumLogo)],
@@ -69,7 +135,9 @@ export function dispatch({
   ctx
 }: DispatchInput): DispatchResult {
   const route = ROUTES.get(routeSegment(routePath(url)))
+
   if (!route) return { known: false }
   if (bodyBytes == null) return { known: true }
+
   return { known: true, body: route.run(bodyBytes, ctx) }
 }

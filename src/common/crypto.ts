@@ -27,10 +27,12 @@ const T0 = new Uint32Array(256)
 const T1 = new Uint32Array(256)
 const T2 = new Uint32Array(256)
 const T3 = new Uint32Array(256)
+
 for (let i = 0; i < 256; i++) {
   const s = SBOX[i]
   const s2 = xtime(s)
   const s3 = s2 ^ s
+
   T0[i] = ((s2 << 24) | (s << 16) | (s << 8) | s3) >>> 0
   T1[i] = ((s3 << 24) | (s2 << 16) | (s << 8) | s) >>> 0
   T2[i] = ((s << 24) | (s3 << 16) | (s2 << 8) | s) >>> 0
@@ -39,26 +41,32 @@ for (let i = 0; i < 256; i++) {
 
 function expandKey(key: Uint8Array): Uint8Array {
   const rk = new Uint8Array(176)
+
   rk.set(key)
   let rcon = 1
+
   for (let i = 16; i < 176; i += 4) {
     let t0 = rk[i - 4]
     let t1 = rk[i - 3]
     let t2 = rk[i - 2]
     let t3 = rk[i - 1]
+
     if (i % 16 === 0) {
       const first = t0
+
       t0 = SBOX[t1] ^ rcon
       t1 = SBOX[t2]
       t2 = SBOX[t3]
       t3 = SBOX[first]
       rcon = xtime(rcon)
     }
+
     rk[i] = rk[i - 16] ^ t0
     rk[i + 1] = rk[i - 15] ^ t1
     rk[i + 2] = rk[i - 14] ^ t2
     rk[i + 3] = rk[i - 13] ^ t3
   }
+
   return rk
 }
 
@@ -66,9 +74,12 @@ const ROUND_KEYS = new WeakMap<Uint8Array, Uint32Array>()
 
 function roundKeysOf(key: Uint8Array): Uint32Array {
   let words = ROUND_KEYS.get(key)
+
   if (words) return words
   const rk = expandKey(key)
+
   words = new Uint32Array(44)
+
   for (let i = 0; i < 44; i++) {
     words[i] =
       ((rk[i * 4] << 24) |
@@ -77,7 +88,9 @@ function roundKeysOf(key: Uint8Array): Uint32Array {
         rk[i * 4 + 3]) >>>
       0
   }
+
   ROUND_KEYS.set(key, words)
+
   return words
 }
 
@@ -99,6 +112,7 @@ export function aesCtr(
     let s1 = (c1 ^ rk[1]) >>> 0
     let s2 = (c2 ^ rk[2]) >>> 0
     let s3 = (c3 ^ rk[3]) >>> 0
+
     for (let r = 1; r < 10; r++) {
       const k = r * 4
       const t0 =
@@ -129,11 +143,13 @@ export function aesCtr(
           T3[s2 & 255] ^
           rk[k + 3]) >>>
         0
+
       s0 = t0
       s1 = t1
       s2 = t2
       s3 = t3
     }
+
     const k = 40
     const f0 =
       ((SBOX[s0 >>> 24] << 24) |
@@ -163,6 +179,7 @@ export function aesCtr(
     const o1 = (f1 ^ rk[k + 1]) >>> 0
     const o2 = (f2 ^ rk[k + 2]) >>> 0
     const o3 = (f3 ^ rk[k + 3]) >>> 0
+
     ks[0] = (o0 >>> 24) & 255
     ks[1] = (o0 >>> 16) & 255
     ks[2] = (o0 >>> 8) & 255
@@ -181,17 +198,21 @@ export function aesCtr(
     ks[15] = o3 & 255
 
     const n = Math.min(16, data.length - off)
+
     for (let i = 0; i < n; i++) out[off + i] = data[off + i] ^ ks[i]
 
     c3 = (c3 + 1) >>> 0
+
     if (c3 === 0) {
       c2 = (c2 + 1) >>> 0
+
       if (c2 === 0) {
         c1 = (c1 + 1) >>> 0
         if (c1 === 0) c0 = (c0 + 1) >>> 0
       }
     }
   }
+
   return out
 }
 
@@ -221,40 +242,51 @@ class Sha256 {
 
   update(data: Uint8Array): this {
     const len = data.length
+
     this.total += len
     let off = 0
+
     if (this.bufLen > 0) {
       const take = Math.min(64 - this.bufLen, len)
+
       this.buf.set(data.subarray(0, take), this.bufLen)
       this.bufLen += take
       off = take
+
       if (this.bufLen === 64) {
         this.block(this.buf, 0)
         this.bufLen = 0
       }
     }
+
     while (off + 64 <= len) {
       this.block(data, off)
       off += 64
     }
+
     if (off < len) {
       this.buf.set(data.subarray(off), 0)
       this.bufLen = len - off
     }
+
     return this
   }
 
   digest(): Uint8Array {
     const bytes = this.total
+
     this.buf[this.bufLen++] = 0x80
+
     if (this.bufLen > 56) {
       this.buf.fill(0, this.bufLen)
       this.block(this.buf, 0)
       this.bufLen = 0
     }
+
     this.buf.fill(0, this.bufLen)
     const hi = Math.floor(bytes / 0x20000000)
     const lo = (bytes << 3) >>> 0
+
     this.buf[56] = (hi >>> 24) & 0xff
     this.buf[57] = (hi >>> 16) & 0xff
     this.buf[58] = (hi >>> 8) & 0xff
@@ -266,30 +298,37 @@ class Sha256 {
     this.block(this.buf, 0)
 
     const out = new Uint8Array(32)
+
     for (let i = 0; i < 8; i++) {
       out[i * 4] = (this.h[i] >>> 24) & 0xff
       out[i * 4 + 1] = (this.h[i] >>> 16) & 0xff
       out[i * 4 + 2] = (this.h[i] >>> 8) & 0xff
       out[i * 4 + 3] = this.h[i] & 0xff
     }
+
     return out
   }
 
   private block(data: Uint8Array, off: number): void {
     const w = this.w
+
     for (let i = 0; i < 16; i++) {
       const j = off + i * 4
+
       w[i] =
         (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3]
     }
+
     for (let i = 16; i < 64; i++) {
       const a = w[i - 15]
       const b = w[i - 2]
       const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3)
       const s1 =
         ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10)
+
       w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0
     }
+
     const h = this.h
     let a = h[0]
     let b = h[1]
@@ -299,6 +338,7 @@ class Sha256 {
     let f = h[5]
     let g = h[6]
     let hh = h[7]
+
     for (let i = 0; i < 64; i++) {
       const S1 =
         ((e >>> 6) | (e << 26)) ^
@@ -312,6 +352,7 @@ class Sha256 {
         ((a >>> 22) | (a << 10))
       const maj = (a & b) ^ (a & c) ^ (b & c)
       const t2 = (S0 + maj) | 0
+
       hh = g
       g = f
       f = e
@@ -321,6 +362,7 @@ class Sha256 {
       b = a
       a = (t1 + t2) | 0
     }
+
     h[0] = (h[0] + a) | 0
     h[1] = (h[1] + b) | 0
     h[2] = (h[2] + c) | 0
@@ -342,13 +384,17 @@ export function hmacSha256(
 ): Uint8Array {
   const k = key.length > 64 ? sha256(key) : key
   const pad = new Uint8Array(64)
+
   pad.set(k)
   const inner = new Sha256()
   const block = new Uint8Array(64)
+
   for (let i = 0; i < 64; i++) block[i] = pad[i] ^ 0x36
   inner.update(block)
   for (const chunk of chunks) inner.update(chunk)
   const innerHash = inner.digest()
+
   for (let i = 0; i < 64; i++) block[i] = pad[i] ^ 0x5c
+
   return new Sha256().update(block).update(innerHash).digest()
 }

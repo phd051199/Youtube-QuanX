@@ -1,13 +1,13 @@
 import js from '@eslint/js'
+import stylistic from '@stylistic/eslint-plugin'
 import prettier from 'eslint-config-prettier/flat'
+import perfectionist from 'eslint-plugin-perfectionist'
+import { defineConfig, globalIgnores } from 'eslint/config'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
-export default tseslint.config(
-  {
-    name: 'project/ignores',
-    ignores: ['node_modules/**', 'dist/**', 'src/protobuf/**']
-  },
+export default defineConfig(
+  globalIgnores(['dist/**', 'src/protobuf/**']),
   {
     name: 'project/language-options',
     languageOptions: {
@@ -18,7 +18,8 @@ export default tseslint.config(
   },
   {
     name: 'project/linter-options',
-    linterOptions: { reportUnusedDisableDirectives: 'error' }
+    linterOptions: { reportUnusedDisableDirectives: 'error' },
+    rules: { 'no-empty': ['error', { allowEmptyCatch: true }] }
   },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
@@ -41,8 +42,10 @@ export default tseslint.config(
   {
     name: 'project/rules',
     rules: {
+      curly: ['error', 'all'],
       eqeqeq: ['error', 'smart'],
       'no-duplicate-imports': 'error',
+      'one-var': ['error', 'never'],
       'prefer-const': 'error',
       '@typescript-eslint/no-unused-vars': [
         'error',
@@ -66,5 +69,52 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-return': 'off'
     }
   },
-  prettier
+  prettier,
+  {
+    name: 'project/style',
+    plugins: { '@stylistic': stylistic, perfectionist },
+    rules: {
+      '@stylistic/padding-line-between-statements': [
+        'error',
+        { blankLine: 'always', prev: '*', next: 'return' },
+        { blankLine: 'always', prev: ['const', 'let', 'var'], next: '*' },
+        {
+          blankLine: 'any',
+          prev: ['const', 'let', 'var'],
+          next: ['const', 'let', 'var']
+        },
+        {
+          blankLine: 'always',
+          prev: '*',
+          next: ['block-like', 'function', 'class']
+        },
+        {
+          blankLine: 'always',
+          prev: ['block-like', 'function', 'class'],
+          next: '*'
+        },
+        { blankLine: 'always', prev: 'import', next: '*' },
+        { blankLine: 'any', prev: 'import', next: 'import' }
+      ],
+      'perfectionist/sort-imports': [
+        'error',
+        {
+          type: 'alphabetical',
+          newlinesBetween: 1,
+          groups: [
+            ['builtin', 'external', 'type-builtin', 'type-external'],
+            [
+              'parent',
+              'sibling',
+              'index',
+              'type-parent',
+              'type-sibling',
+              'type-index'
+            ],
+            'unknown'
+          ]
+        }
+      ]
+    }
+  }
 )

@@ -3,11 +3,14 @@ import type { AppKey } from './runtime'
 
 export function readJSON<T>(key: string): T | undefined {
   const raw = $prefs.valueForKey(key)
+
   if (!raw) return undefined
+
   try {
     return JSON.parse(raw) as T
   } catch {
     console.log(`YouTube: discarding unreadable ${key}`)
+
     return undefined
   }
 }
@@ -23,8 +26,51 @@ export interface KeyConfig {
 
 export type KeyConfigMap = Partial<Record<AppKey, KeyConfig>>
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value != null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function numberSet(value: unknown): Set<number> {
+  if (!Array.isArray(value)) return new Set()
+
+  return new Set(
+    value.filter((item): item is number => typeof item === 'number')
+  )
+}
+
+function stringSet(value: unknown): Set<string> {
+  if (!Array.isArray(value)) return new Set()
+
+  return new Set(
+    value.filter((item): item is string => typeof item === 'string')
+  )
+}
+
 export function loadKeys(): KeyConfigMap {
-  return readJSON<KeyConfigMap>(STORAGE.config) ?? {}
+  const stored = asRecord(readJSON<unknown>(STORAGE.config))
+
+  if (!stored) return {}
+  const keys: KeyConfigMap = {}
+
+  for (const app of ['youtube', 'youtubeMusic'] as const) {
+    const entry = asRecord(stored[app])
+
+    if (!entry) continue
+    const { clientKey, encryptKey } = entry
+
+    if (
+      typeof clientKey === 'string' &&
+      clientKey.length > 0 &&
+      typeof encryptKey === 'string' &&
+      encryptKey.length > 0
+    ) {
+      keys[app] = { clientKey, encryptKey }
+    }
+  }
+
+  return keys
 }
 
 export function saveKeys(keys: KeyConfigMap): void {
@@ -39,27 +85,22 @@ export interface AdCache {
   dirty: boolean
 }
 
-interface StoredAdCache {
-  version?: string
-  whiteNo: number[]
-  blackNo: number[]
-  whiteEml: string[]
-  blackEml: string[]
-}
+export function createAdCache(stored?: unknown): AdCache {
+  const record = asRecord(stored)
 
-export function createAdCache(stored?: StoredAdCache): AdCache {
   return {
-    whiteNo: new Set(stored?.whiteNo ?? []),
-    blackNo: new Set(stored?.blackNo ?? []),
-    whiteEml: new Set(stored?.whiteEml ?? []),
-    blackEml: new Set([DEFAULT_BLACK_EML, ...(stored?.blackEml ?? [])]),
+    whiteNo: numberSet(record?.whiteNo),
+    blackNo: numberSet(record?.blackNo),
+    whiteEml: stringSet(record?.whiteEml),
+    blackEml: stringSet(record?.blackEml).add(DEFAULT_BLACK_EML),
     dirty: false
   }
 }
 
 export function loadAdCache(): AdCache {
-  const stored = readJSON<StoredAdCache>(STORAGE.ads)
-  return createAdCache(stored?.version === ADS_VERSION ? stored : undefined)
+  const record = asRecord(readJSON<unknown>(STORAGE.ads))
+
+  return createAdCache(record?.version === ADS_VERSION ? record : undefined)
 }
 
 export function saveAdCache(cache: AdCache): void {
@@ -77,8 +118,26 @@ export interface Ctx {
   appKey: AppKey
   keys: KeyConfigMap
   ads: AdCache
+  flush(): void
 }
 
 export function createCtx(appKey: AppKey): Ctx {
-  return { appKey, keys: loadKeys(), ads: loadAdCache() }
+  let keys: KeyConfigMap | undefined
+  let ads: AdCache | undefined
+
+  return {
+    appKey,
+    get keys() {
+      return (keys ??= loadKeys())
+    },
+    set keys(value) {
+      keys = value
+    },
+    get ads() {
+      return (ads ??= loadAdCache())
+    },
+    flush() {
+      if (ads) saveAdCache(ads)
+    }
+  }
 }
