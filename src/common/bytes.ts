@@ -1,5 +1,6 @@
 const MAX_VARINT_BYTES = 10
 
+/** Read a base-128 varint; stops at the buffer end instead of throwing. */
 export function scanVarint(
   buf: Uint8Array,
   pos: number,
@@ -60,8 +61,8 @@ const nativeDecoder =
     ? new TextDecoder('utf-8', { ignoreBOM: true })
     : undefined
 
-export function utf8Encode(value: string): Uint8Array {
-  if (nativeEncoder) return nativeEncoder.encode(value)
+/** Fallback encoder for hosts without TextEncoder. */
+function encodeUtf8Fallback(value: string): Uint8Array {
   const out: number[] = []
 
   for (let i = 0; i < value.length; i++) {
@@ -101,6 +102,10 @@ export function utf8Encode(value: string): Uint8Array {
   return Uint8Array.from(out)
 }
 
+export function utf8Encode(value: string): Uint8Array {
+  return nativeEncoder ? nativeEncoder.encode(value) : encodeUtf8Fallback(value)
+}
+
 export function utf8Decode(value: Uint8Array): string {
   if (nativeDecoder) return nativeDecoder.decode(value)
   let out = ''
@@ -112,9 +117,7 @@ export function utf8Decode(value: Uint8Array): string {
     if (b0 < 0x80) {
       out += String.fromCharCode(b0)
     } else if (b0 < 0xe0) {
-      const b1 = value[i++] & 0x3f
-
-      out += String.fromCharCode(((b0 & 0x1f) << 6) | b1)
+      out += String.fromCharCode(((b0 & 0x1f) << 6) | (value[i++] & 0x3f))
     } else if (b0 < 0xf0) {
       const b1 = value[i++] & 0x3f
       const b2 = value[i++] & 0x3f
@@ -124,9 +127,8 @@ export function utf8Decode(value: Uint8Array): string {
       const b1 = value[i++] & 0x3f
       const b2 = value[i++] & 0x3f
       const b3 = value[i++] & 0x3f
-      let code = ((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3
+      const code = (((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3) - 0x10000
 
-      code -= 0x10000
       out += String.fromCharCode(0xd800 + (code >> 10), 0xdc00 + (code & 0x3ff))
     }
   }
@@ -175,7 +177,7 @@ for (let i = 0; i < ALPHABET.length; i++) {
 export function base64decode(s: string): Uint8Array {
   const clean = s.replace(/=+$/, '')
   const out = new Uint8Array((clean.length * 3) >> 2)
-  let o = 0
+  let written = 0
   let buf = 0
   let bits = 0
 
@@ -187,11 +189,22 @@ export function base64decode(s: string): Uint8Array {
 
     if (bits >= 8) {
       bits -= 8
-      out[o++] = (buf >> bits) & 255
+      out[written++] = (buf >> bits) & 255
     }
   }
 
-  return out.subarray(0, o)
+  return out.subarray(0, written)
+}
+
+/** Emit `chars` base64 symbols of the 24-bit group `n`, most significant first. */
+function symbolsOf(n: number, chars: number): string {
+  let out = ''
+
+  for (let k = 0; k < chars; k++) {
+    out += ALPHABET[(n >> (18 - 6 * k)) & 63]
+  }
+
+  return out
 }
 
 export function base64encode(bytes: Uint8Array): string {
@@ -199,30 +212,14 @@ export function base64encode(bytes: Uint8Array): string {
   let i = 0
 
   for (; i + 2 < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]
-
-    out +=
-      ALPHABET[(n >> 18) & 63] +
-      ALPHABET[(n >> 12) & 63] +
-      ALPHABET[(n >> 6) & 63] +
-      ALPHABET[n & 63]
+    out += symbolsOf((bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2], 4)
   }
 
   const rest = bytes.length - i
 
-  if (rest === 1) {
-    const n = bytes[i] << 16
-
-    out += ALPHABET[(n >> 18) & 63] + ALPHABET[(n >> 12) & 63] + '=='
-  } else if (rest === 2) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8)
-
-    out +=
-      ALPHABET[(n >> 18) & 63] +
-      ALPHABET[(n >> 12) & 63] +
-      ALPHABET[(n >> 6) & 63] +
-      '='
-  }
+  if (rest === 1) out += symbolsOf(bytes[i] << 16, 2) + '=='
+  else if (rest === 2)
+    out += symbolsOf((bytes[i] << 16) | (bytes[i + 1] << 8), 3) + '='
 
   return out
 }

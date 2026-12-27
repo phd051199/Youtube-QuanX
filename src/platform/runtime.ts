@@ -1,4 +1,4 @@
-import { headerValue } from '../common/headers'
+import { headerValue, type Headers } from '../common/headers'
 import { HEADER_USER_AGENT } from '../constants'
 
 function toBytes(
@@ -9,6 +9,7 @@ function toBytes(
   return data instanceof Uint8Array ? data : new Uint8Array(data)
 }
 
+/** QuanX wants an ArrayBuffer; hand it the buffer only when nothing is shared. */
 function toBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = bytes.buffer as ArrayBuffer
 
@@ -21,7 +22,7 @@ export const request = {
   get url(): string {
     return $request.url
   },
-  get headers(): Record<string, string> {
+  get headers(): Headers {
     return $request.headers ?? {}
   },
   get bodyBytes(): Uint8Array | undefined {
@@ -30,7 +31,7 @@ export const request = {
 }
 
 export const response = {
-  get headers(): Record<string, string> {
+  get headers(): Headers {
     return $response.headers ?? {}
   },
   get bodyBytes(): Uint8Array | undefined {
@@ -44,7 +45,7 @@ export function notify(title: string, subtitle = '', body = ''): void {
 
 export interface Done {
   status?: number
-  headers?: Record<string, string>
+  headers?: Headers
   bodyBytes?: Uint8Array
 }
 
@@ -54,6 +55,7 @@ export const EMPTY_RESPONSE: Done = {
   bodyBytes: new Uint8Array()
 }
 
+/** Reply to QuanX, mapping the shape it expects onto our `Done`. */
 export function done(result: Done = {}): void {
   const out: QxDone = {}
 
@@ -63,13 +65,18 @@ export function done(result: Done = {}): void {
   $done(out)
 }
 
+/** Hand the response back untouched. */
 export function exit(): void {
   $done({})
 }
 
+/**
+ * The only error boundary in the bundle: a throw is logged and answered with
+ * `exit()` (or `onError`'s recovery), so QuanX never sees an uncaught error.
+ */
 export function runEntry(
   run: () => void,
-  onError?: (error: unknown) => void
+  onError?: (e: unknown) => void
 ): void {
   try {
     run()
@@ -88,7 +95,8 @@ export function runEntry(
 
 export type AppKey = 'youtube' | 'youtubeMusic'
 
-export function appKey(headers: Record<string, string>): AppKey {
+/** YouTube Music and YouTube keep separate onesie keys, split by user agent. */
+export function appKey(headers: Headers): AppKey {
   const userAgent = headerValue(headers, HEADER_USER_AGENT) ?? ''
 
   return userAgent.includes('music') ? 'youtubeMusic' : 'youtube'

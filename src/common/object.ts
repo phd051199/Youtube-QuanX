@@ -3,6 +3,7 @@ export type Node = Record<string, unknown>
 /** Anything the walkers descend into: a JSON object or an array of them. */
 export type Json = Node | Json[]
 
+/** Drop in place, no allocation, so the caller can tell whether it changed. */
 export function removeWhere<T>(
   items: T[],
   drop: (item: T) => boolean
@@ -25,12 +26,26 @@ export function removeWhere<T>(
   return true
 }
 
-export function isTraversable(value: unknown): value is Json {
+function isTraversable(value: unknown): value is Json {
   return (
     value != null && typeof value === 'object' && !ArrayBuffer.isView(value)
   )
 }
 
+/** Own enumerable keys, so prototype noise never leaks into the walk. */
+export function ownKeys(node: Node): string[] {
+  return Object.keys(node)
+}
+
+/** True only for a key the object itself enumerates, not one it inherits. */
+export function isOwn(node: Node, key: string): boolean {
+  return Object.prototype.propertyIsEnumerable.call(node, key)
+}
+
+/**
+ * Depth-first walk over every object reachable from `root`; arrays are
+ * traversed but never visited. Stops at the first truthy `visit`.
+ */
 export function walkObjects(
   root: unknown,
   visit: (item: Node) => boolean | void
@@ -52,8 +67,7 @@ export function walkObjects(
 
     if (visit(item)) return true
 
-    for (const key in item) {
-      if (!Object.prototype.hasOwnProperty.call(item, key)) continue
+    for (const key of ownKeys(item)) {
       const child = item[key]
 
       if (isTraversable(child)) stack.push(child)
@@ -61,18 +75,4 @@ export function walkObjects(
   }
 
   return false
-}
-
-export function walk(
-  obj: unknown,
-  key: string,
-  visit: (parent: Node) => boolean | void
-): boolean {
-  return walkObjects(obj, item => {
-    if (Object.prototype.propertyIsEnumerable.call(item, key)) {
-      return visit(item)
-    }
-
-    return false
-  })
 }

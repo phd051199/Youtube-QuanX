@@ -204,6 +204,25 @@ test('initplayback blocks when no key is cached without writing prefs', () => {
   assert.deepEqual(result.store, {})
 })
 
+test('initplayback terminates on a malformed handshake body', () => {
+  // A length varint can decode to a negative or huge span; the scan must not
+  // let such an offset walk the loop forever.
+  const malformed = Uint8Array.from(
+    '32d7b4bed5ee764c0012dfbef915'.match(/../g),
+    hex => parseInt(hex, 16)
+  )
+  const result = runRequest({
+    url: INIT_PLAYBACK_URL,
+    headers: { 'User-Agent': UA_IOS },
+    bodyBytes: malformed,
+    prefs: storedConfig(utf8('client-key'), utf8('encrypt-key'))
+  })
+
+  assert.equal(result.out.status, 'HTTP/1.1 200')
+  assert.equal(new Uint8Array(result.out.bodyBytes).length, 0)
+  assert.equal(result.store[CONFIG_KEY], '{}')
+})
+
 test('request passes unrelated endpoints through', () => {
   const result = runRequest({
     url: 'https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false',

@@ -12,6 +12,7 @@ import { handleRequest } from './routes/request'
 runEntry(() => {
   const headers = request.headers
   let keys: KeyConfigMap | undefined
+
   const result = handleRequest({
     url: request.url,
     headers,
@@ -19,20 +20,21 @@ runEntry(() => {
     get bodyBytes() {
       return request.bodyBytes
     },
+    // Read lazily: most routes never need the stored onesie keys.
     get keys() {
       return (keys ??= loadKeys())
     }
   })
 
-  if (result.action === 'headers') done({ headers: result.headers })
-  else if (result.action === 'empty') {
-    done(
+  if (result.action === 'headers') return done({ headers: result.headers })
+
+  if (result.action === 'empty') {
+    return done(
       result.contentType
-        ? {
-            ...EMPTY_RESPONSE,
-            headers: { 'Content-Type': result.contentType }
-          }
+        ? { ...EMPTY_RESPONSE, headers: { 'Content-Type': result.contentType } }
         : EMPTY_RESPONSE
     )
-  } else exit()
+  }
+
+  exit()
 })

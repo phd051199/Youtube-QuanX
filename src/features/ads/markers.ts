@@ -85,27 +85,32 @@ const AD_MARKERS = [
   'ssdaiAdsConfig'
 ]
 
-const MARKER_BYTES: Uint8Array[] = AD_MARKERS.map(marker =>
-  Uint8Array.from(marker, ch => ch.charCodeAt(0))
-)
+/** ASCII to bytes without `Uint8Array.from`'s mapper callback overhead. */
+function asciiBytes(text: string): Uint8Array {
+  const out = new Uint8Array(text.length)
 
-const PAGEAD_BYTES = Uint8Array.from('pagead', ch => ch.charCodeAt(0))
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i)
 
+  return out
+}
+
+const PAGEAD = asciiBytes('pagead')
+
+/** A bare `pagead/` only counts inside a payload of any real size. */
 const PAGEAD_MIN_LENGTH = 1000
 
-const MIN_MARKER_LENGTH = MARKER_BYTES.reduce(
-  (min, marker) => Math.min(min, marker.length),
-  Infinity
-)
+const MARKER_BYTES: Uint8Array[] = AD_MARKERS.map(asciiBytes)
 
+const MIN_MARKER_LENGTH = Math.min(...MARKER_BYTES.map(m => m.length))
+
+/** Bucket markers by first byte so each scan only tries plausible matches. */
 const MARKERS_BY_FIRST: (Uint8Array[] | undefined)[] = []
 
 for (const marker of MARKER_BYTES) {
-  const first = marker[0]
-  const bucket = MARKERS_BY_FIRST[first]
+  const bucket = MARKERS_BY_FIRST[marker[0]]
 
   if (bucket) bucket.push(marker)
-  else MARKERS_BY_FIRST[first] = [marker]
+  else MARKERS_BY_FIRST[marker[0]] = [marker]
 }
 
 function markerAt(data: Uint8Array, i: number, len: number): boolean {
@@ -124,11 +129,12 @@ function markerAt(data: Uint8Array, i: number, len: number): boolean {
   return false
 }
 
+/** Does this unknown-field payload look like ad traffic? */
 export function isAdBuffer(data: Uint8Array): boolean {
   const len = data.length
 
   if (len < MIN_MARKER_LENGTH) return false
-  if (len >= PAGEAD_MIN_LENGTH && containsBytes(data, PAGEAD_BYTES)) return true
+  if (len >= PAGEAD_MIN_LENGTH && containsBytes(data, PAGEAD)) return true
 
   for (let i = 0; i <= len - MIN_MARKER_LENGTH; i++) {
     if (markerAt(data, i, len)) return true

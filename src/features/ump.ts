@@ -21,18 +21,30 @@ import {
 } from '../protobuf/ump/encrypted'
 import { OnesieHeader } from '../protobuf/ump/onesieHeader'
 
-export interface UmpPart {
+interface UmpPart {
   type: number
   data: Uint8Array
 }
 
-export class UmpReader {
-  private readonly buffer: Uint8Array
+/**
+ * UMP frames are length-prefixed with a prefix-coded varint: the high bits of
+ * the first byte say how many bytes follow (1..5 total).
+ */
+const UMP_VARINT_MAX = 5
+
+function umpVarintSize(value: number): number {
+  if (value < 1 << 7) return 1
+  if (value < 1 << 14) return 2
+  if (value < 1 << 21) return 3
+  if (value < 1 << 28) return 4
+
+  return UMP_VARINT_MAX
+}
+
+class UmpReader {
   private offset = 0
 
-  constructor(buffer: Uint8Array) {
-    this.buffer = buffer
-  }
+  constructor(private readonly buffer: Uint8Array) {}
 
   hasNext(): boolean {
     return this.offset < this.buffer.length
@@ -54,22 +66,21 @@ export class UmpReader {
     const first = this.readU8()
     let size = 0
 
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= UMP_VARINT_MAX; i++) {
       if ((first & (128 >> (i - 1))) === 0) {
         size = i
         break
       }
     }
 
-    if (size < 1 || size > 5) throw new Error('Invalid size')
+    if (size < 1) throw new Error('Invalid size')
 
+    // A 5-byte varint spends the whole first byte on the length, so the value
+    // starts at the second byte; shorter forms keep `8 - size` low bits.
     let value = 0
-    let shift = 0
+    let shift = size === UMP_VARINT_MAX ? 0 : 8 - size
 
-    if (size !== 5) {
-      shift = 8 - size
-      value |= first & ((1 << shift) - 1)
-    }
+    if (shift > 0) value = first & ((1 << shift) - 1)
 
     for (let i = 1; i < size; i++) {
       value |= this.readU8() << shift
@@ -95,16 +106,7 @@ export class UmpReader {
   }
 }
 
-function umpVarintSize(value: number): number {
-  if (value < 1 << 7) return 1
-  if (value < 1 << 14) return 2
-  if (value < 1 << 21) return 3
-  if (value < 1 << 28) return 4
-
-  return 5
-}
-
-export class UmpWriter {
+class UmpWriter {
   private buffer: Uint8Array
   private length = 0
 
@@ -118,40 +120,37 @@ export class UmpWriter {
   }
 
   private expand(size: number): void {
-    if (this.length + size > this.buffer.length) {
-      const next = new Uint8Array(
-        Math.max(this.buffer.length * 2, this.length + size)
-      )
+    if (this.length + size <= this.buffer.length) return
+    const next = new Uint8Array(
+      Math.max(this.buffer.length * 2, this.length + size)
+    )
 
-      next.set(this.buffer)
-      this.buffer = next
-    }
+    next.set(this.buffer)
+    this.buffer = next
   }
 
+  /** Write `value` as an `size`-byte prefix-coded varint at the cursor. */
   private writeVarIntAt(value: number, size: number): void {
     const buffer = this.buffer
     let pos = this.length
 
-    if (size === 1) {
-      buffer[pos++] = value
-    } else if (size === 2) {
-      buffer[pos++] = (value & 63) | 128
-      buffer[pos++] = value >> 6
-    } else if (size === 3) {
-      buffer[pos++] = (value & 31) | 192
-      buffer[pos++] = (value >> 5) & 255
-      buffer[pos++] = value >> 13
-    } else if (size === 4) {
-      buffer[pos++] = (value & 15) | 224
-      buffer[pos++] = (value >> 4) & 255
-      buffer[pos++] = (value >> 12) & 255
-      buffer[pos++] = value >> 20
+    // A 5-byte varint is the escape form: a fixed 0xf0 marker and then the
+    // value little-endian in the four bytes that follow.
+    if (size === UMP_VARINT_MAX) {
+      buffer[pos++] = 0xf0
     } else {
-      buffer[pos++] = 240
-      buffer[pos++] = value & 255
-      buffer[pos++] = (value >> 8) & 255
-      buffer[pos++] = (value >> 16) & 255
-      buffer[pos++] = value >> 24
+      // Otherwise the first byte holds the low `8 - size` bits of the value
+      // under `size - 1` continuation bits, and the rest follows big-endian.
+      const valueBits = 8 - size
+
+      buffer[pos++] =
+        (value & ((1 << valueBits) - 1)) | ((0xff << (valueBits + 1)) & 0xff)
+      value >>>= valueBits
+    }
+
+    for (let i = 1; i < size; i++) {
+      buffer[pos++] = value & 0xff
+      value >>>= 8
     }
 
     this.length = pos
@@ -173,6 +172,10 @@ export class UmpWriter {
   }
 }
 
+/**
+ * The onesie key is one blob: the first 16 bytes drive AES-128-CTR, the rest
+ * key the HMAC-SHA256 that authenticates the ciphertext.
+ */
 class OnesieCipher {
   private readonly aesKey: Uint8Array
   private readonly hmacKey: Uint8Array
@@ -192,6 +195,7 @@ class OnesieCipher {
   }
 }
 
+/** BROTLI payloads are not handled; the caller passes the frame through. */
 export class UnsupportedCompression extends Error {
   constructor(name: string) {
     super(`Unsupported compression: ${name}`)
@@ -201,6 +205,7 @@ export class UnsupportedCompression extends Error {
 
 const GUNZIP_CHUNK_BYTES = 4 << 10
 
+/** Gunzip in small pushes so an inflated bomb trips the cap mid-stream. */
 function gunzipBounded(data: Uint8Array, limit: number): Uint8Array {
   const chunks: Uint8Array[] = []
   let total = 0
@@ -228,6 +233,7 @@ function gunzipBounded(data: Uint8Array, limit: number): Uint8Array {
   return plain
 }
 
+/** NONE payloads still carry gzip magic; honour it rather than trusting the enum. */
 function isGzipped(
   payload: Uint8Array,
   algorithm: CompressionAlgorithm
@@ -242,6 +248,10 @@ function isGzipped(
   )
 }
 
+/**
+ * Decrypt, clean and re-encrypt one onesie frame. Returns `partBytes` itself
+ * when nothing changed, so the caller can skip re-framing the stream.
+ */
 function processOnesiePart(
   partBytes: Uint8Array,
   cipher: OnesieCipher,
@@ -267,13 +277,16 @@ function processOnesiePart(
   const rewritten = handler(plain)
 
   if (rewritten === plain || bytesEqual(rewritten, plain)) return partBytes
-  const recompressed = gzipped ? gzipSync(rewritten, GZIP_FAST) : rewritten
-
-  cipher.encrypt(part, recompressed)
+  cipher.encrypt(part, gzipped ? gzipSync(rewritten, GZIP_FAST) : rewritten)
 
   return EncryptedInnertubeResponsePart.toBinary(part)
 }
 
+/**
+ * Walk the UMP stream, rewriting the onesie frame after an ONESIE header.
+ * The writer only starts on the first real change, so an untouched stream is
+ * returned as the original buffer.
+ */
 export function rewriteUmpStream(
   body: Uint8Array,
   key: Uint8Array,
@@ -283,7 +296,6 @@ export function rewriteUmpStream(
   const reader = new UmpReader(body)
   let writer: UmpWriter | undefined
   let inOnesie = false
-
   let frames = 0
 
   while (reader.hasNext()) {
@@ -299,6 +311,7 @@ export function rewriteUmpStream(
       inOnesie = false
 
       if (rewritten !== part.data) {
+        // Replay the frames seen so far verbatim, then the rewritten one.
         writer ??= new UmpWriter(body.length, body.subarray(0, partStart))
         writer.writePart({ type: part.type, data: rewritten })
         continue

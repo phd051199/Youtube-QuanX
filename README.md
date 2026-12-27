@@ -111,6 +111,10 @@ dist/           build output, committed
   feature is built from stays with it: the ad marker list, the AES and SHA
   tables.
 - Everything is synchronous; `runEntry` is the only error boundary.
+- Never trust an offset `scanVarint` / `skipField` hands back: a length varint
+  can decode to a huge or negative span, so a loop that follows it can spin
+  forever without ever throwing. Bound every scan against the buffer and stop
+  when it does not advance.
 
 ## How it works
 

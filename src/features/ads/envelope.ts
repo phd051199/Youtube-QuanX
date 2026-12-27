@@ -25,62 +25,82 @@ const MAX_NODES = 8192
 const MAX_DEPTH = 24
 const MAX_BYTES = 24 << 20
 
+/** Thrown by the recursive walk to unwind once a cap is hit. */
+const OVER = 'envelope budget'
+
 interface Budget {
   nodes: number
   bytes: number
 }
 
-interface RawField {
+/**
+ * Wire-level view of one field on its original buffer. Callers reuse a single
+ * `Head` while scanning instead of allocating an object per field, which was
+ * the bulk of `readFields`' cost (it ran for every node and every descend
+ * step, so the same bytes were parsed several times per envelope).
+ */
+interface Head {
   no: number
   wire: number
-  payload: Uint8Array | undefined
+  /** Offset of the field's first byte (its tag). */
   start: number
+  /** Offset of the payload for wire type 2, otherwise equal to `end`. */
+  at: number
+  /** Offset just past the field. */
   end: number
 }
 
-function readFields(buf: Uint8Array): RawField[] | undefined {
-  const fields: RawField[] = []
-  let p = 0
+function newHead(): Head {
+  return { no: 0, wire: 0, start: 0, at: 0, end: 0 }
+}
 
-  while (p < buf.length) {
-    const start = p
-    const [tag, afterTag] = scanVarint(buf, p)
+/**
+ * Decode the field at `pos` into `out`. Returns false when the bytes do not
+ * form a complete field, which every caller treats as "bail out".
+ */
+function readField(buf: Uint8Array, pos: number, out: Head): boolean {
+  const start = pos
+  const [tag, afterTag] = scanVarint(buf, pos)
 
-    if (afterTag > buf.length) return undefined
-    p = afterTag
-    const no = tag >>> 3
-    const wire = tag & 7
+  if (afterTag > buf.length) return false
+  const no = tag >>> 3
 
-    if (no === 0) return undefined
+  if (no === 0) return false
+  const wire = tag & 7
 
-    if (wire === 2) {
-      const [len, at] = scanVarint(buf, p)
-      const end = at + len
+  out.no = no
+  out.wire = wire
+  out.start = start
 
-      if (end > buf.length) return undefined
-      fields.push({ no, wire, payload: buf.subarray(at, end), start, end })
-      p = end
-      continue
-    }
+  if (wire === 0) {
+    const [, next] = scanVarint(buf, afterTag)
 
-    if (wire === 0) {
-      const [, next] = scanVarint(buf, p)
+    if (next > buf.length) return false
+    out.at = next
+    out.end = next
 
-      if (next > buf.length) return undefined
-      p = next
-    } else if (wire === 5) {
-      p += 4
-    } else if (wire === 1) {
-      p += 8
-    } else {
-      return undefined
-    }
-
-    if (p > buf.length) return undefined
-    fields.push({ no, wire, payload: undefined, start, end: p })
+    return true
   }
 
-  return fields
+  if (wire === 2) {
+    const [len, at] = scanVarint(buf, afterTag)
+    const end = at + len
+
+    if (end > buf.length) return false
+    out.at = at
+    out.end = end
+
+    return true
+  }
+
+  // Fixed-width fields carry nothing we inspect; advance past them.
+  const next = wire === 5 ? afterTag + 4 : wire === 1 ? afterTag + 8 : -1
+
+  if (next < 0 || next > buf.length) return false
+  out.at = next
+  out.end = next
+
+  return true
 }
 
 function isTextBytes(buf: Uint8Array): boolean {
@@ -135,58 +155,135 @@ function isTextBytes(buf: Uint8Array): boolean {
   return true
 }
 
-function field(fields: RawField[], no: number): Uint8Array | undefined {
-  for (const f of fields) {
-    if (f.no === no && f.wire === 2) return f.payload
-  }
-
-  return undefined
-}
-
+/**
+ * Drop the `.eml` (or `.eml-<tag>`) suffix, split camelCase words and
+ * lowercase — the same result the previous three regex passes produced, with
+ * one string per step instead of six.
+ */
 function normaliseTemplate(uri: string): string {
   if (uri.length > 240) return ''
-  const name = uri
-    .split('|')[0]
-    .replace(/\.eml(?:-[a-z0-9-]+)?$/i, '')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
+  let name = uri
+  const bar = name.indexOf('|')
 
-  return /^[a-z][a-z0-9_./-]{0,100}$/.test(name) ? name : ''
+  if (bar !== -1) name = name.slice(0, bar)
+
+  const low = name.toLowerCase()
+  let cut = -1
+
+  if (low.endsWith('.eml')) {
+    cut = name.length - 4
+  } else {
+    const at = low.lastIndexOf('.eml-')
+
+    if (at !== -1 && at + 5 < name.length) {
+      let ok = true
+
+      for (let i = at + 5; i < name.length; i++) {
+        const c = low.charCodeAt(i)
+
+        if (!(
+          (c >= 0x30 && c <= 0x39) ||
+          (c >= 0x61 && c <= 0x7a) ||
+          c === 0x2d
+        )) {
+          ok = false
+          break
+        }
+      }
+
+      if (ok) cut = at
+    }
+  }
+
+  if (cut !== -1) name = name.slice(0, cut)
+
+  let out = ''
+  let prev = -1
+
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i)
+
+    if (
+      c >= 0x41 &&
+      c <= 0x5a &&
+      ((prev >= 0x61 && prev <= 0x7a) || (prev >= 0x30 && prev <= 0x39))
+    ) {
+      out += '_'
+    }
+
+    out += name[i]
+    prev = c
+  }
+
+  out = out.toLowerCase()
+  if (out.length === 0 || out.length > 101) return ''
+
+  const first = out.charCodeAt(0)
+
+  if (first < 0x61 || first > 0x7a) return ''
+
+  for (let i = 0; i < out.length; i++) {
+    const c = out.charCodeAt(i)
+    const ok =
+      (c >= 0x61 && c <= 0x7a) ||
+      (c >= 0x30 && c <= 0x39) ||
+      c === 0x5f ||
+      c === 0x2e ||
+      c === 0x2f ||
+      c === 0x2d
+
+    if (!ok) return ''
+  }
+
+  return out
 }
 
 function isAdTemplate(name: string): boolean {
   return AD_TEMPLATES.has(name) || AD_TEMPLATE_PATTERN.test(name)
 }
 
+/**
+ * Follow a chain of length-delimited fields; undefined if any link is gone.
+ * Scans one level at a time and stops at the first match instead of decoding
+ * every field of every level into an array.
+ */
+function descend(
+  buf: Uint8Array,
+  path: readonly number[]
+): Uint8Array | undefined {
+  let current = buf
+  const head = newHead()
+
+  for (const no of path) {
+    let p = 0
+    let next: Uint8Array | undefined
+
+    while (p < current.length) {
+      if (!readField(current, p, head)) return undefined
+
+      if (head.no === no && head.wire === 2) {
+        next = current.subarray(head.at, head.end)
+        break
+      }
+
+      p = head.end
+    }
+
+    if (!next) return undefined
+    current = next
+  }
+
+  return current
+}
+
+/** Content → videoInfo → videoContext → 3 → renderInfo → 1, the eml URI. */
+const TEMPLATE_PATH = [1, VIDEO_CONTEXT, 3, RENDER_INFO, 1] as const
+
+/** Content → videoInfo → videoContext → 5, the badge subtree. */
+const BADGE_PATH = [1, VIDEO_CONTEXT, 5] as const
+
 function templateOf(content: Uint8Array): string | undefined {
-  const contentFields = readFields(content)
-
-  if (!contentFields) return undefined
-  const inner = field(contentFields, 1)
-
-  if (!inner) return undefined
-  const innerFields = readFields(inner)
-
-  if (!innerFields) return undefined
-  const context = field(innerFields, VIDEO_CONTEXT)
-
-  if (!context) return undefined
-  const contextFields = readFields(context)
-
-  if (!contextFields) return undefined
-  const info = field(contextFields, 3)
-
-  if (!info) return undefined
-  const infoFields = readFields(info)
-
-  if (!infoFields) return undefined
-  const render = field(infoFields, RENDER_INFO)
-
-  if (!render) return undefined
-  const renderFields = readFields(render)
-
-  if (!renderFields) return undefined
-  const uri = field(renderFields, 1)
+  const uri = descend(content, TEMPLATE_PATH)
 
   if (!uri || uri.length > 720 || !isTextBytes(uri)) return undefined
 
@@ -196,15 +293,22 @@ function templateOf(content: Uint8Array): string | undefined {
 function hasAdBadge(buf: Uint8Array, budget: Budget, depth: number): boolean {
   if (depth > 12 || budget.nodes <= 0) return false
   budget.nodes--
-  const fields = readFields(buf)
+  const head = newHead()
+  let p = 0
 
-  if (!fields) return false
+  while (p < buf.length) {
+    if (!readField(buf, p, head)) return false
+    p = head.end
 
-  for (const f of fields) {
-    if (f.wire !== 2 || !f.payload) continue
-    if (f.no === AD_BADGE_FIELD || AD_RENDERER_FIELDS.has(f.no)) return true
+    if (head.wire !== 2) continue
 
-    if (!isTextBytes(f.payload) && hasAdBadge(f.payload, budget, depth + 1)) {
+    if (head.no === AD_BADGE_FIELD || AD_RENDERER_FIELDS.has(head.no)) {
+      return true
+    }
+
+    const payload = buf.subarray(head.at, head.end)
+
+    if (!isTextBytes(payload) && hasAdBadge(payload, budget, depth + 1)) {
       return true
     }
   }
@@ -216,26 +320,9 @@ function isAdCard(content: Uint8Array): boolean {
   const name = templateOf(content)
 
   if (name && isAdTemplate(name)) return true
-  const contentFields = readFields(content)
+  const badge = descend(content, BADGE_PATH)
 
-  if (!contentFields) return false
-  const inner = field(contentFields, 1)
-
-  if (!inner) return false
-  const innerFields = readFields(inner)
-
-  if (!innerFields) return false
-  const context = field(innerFields, VIDEO_CONTEXT)
-
-  if (!context) return false
-  const contextFields = readFields(context)
-
-  if (!contextFields) return false
-  const badge = field(contextFields, 5)
-
-  if (!badge) return false
-
-  return hasAdBadge(badge, { nodes: 256, bytes: 0 }, 0)
+  return badge ? hasAdBadge(badge, { nodes: 256, bytes: 0 }, 0) : false
 }
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -253,71 +340,101 @@ function concat(parts: Uint8Array[]): Uint8Array {
   return out
 }
 
+type WalkResult =
+  /** Could not parse this node: keep its bytes as they arrived. */
+  | undefined
+  /** Drop this node entirely. */
+  | null
+  /** Possibly-rewritten bytes; `buf` itself when nothing matched. */
+  | Uint8Array
+
 function walk(
   buf: Uint8Array,
   budget: Budget,
   depth: number,
   card: boolean
-): Uint8Array | null | undefined {
-  if (depth > MAX_DEPTH) throw new Error('envelope budget')
-
-  if (budget.nodes >= MAX_NODES || budget.bytes + buf.length > MAX_BYTES) {
-    throw new Error('envelope budget')
-  }
+): WalkResult {
+  if (depth > MAX_DEPTH || budget.nodes >= MAX_NODES) throw new Error(OVER)
+  if (budget.bytes + buf.length > MAX_BYTES) throw new Error(OVER)
 
   budget.nodes++
   budget.bytes += buf.length
-  const fields = readFields(buf)
 
-  if (!fields) return undefined
   if (card && isAdCard(buf)) return null
 
-  const parts: Uint8Array[] = []
-  let changed = false
+  const head = newHead()
+  let parts: Uint8Array[] | undefined
+  // Bytes before this offset still have to be copied into `parts` once the
+  // first change is seen. While `parts` is undefined nothing has been copied.
+  let copied = 0
+  let p = 0
 
-  for (const f of fields) {
-    const raw = buf.subarray(f.start, f.end)
+  while (p < buf.length) {
+    if (!readField(buf, p, head)) return undefined
+    const fStart = head.start
+    const fEnd = head.end
+    const fNo = head.no
+    const fWire = head.wire
+    const fAt = head.at
 
-    if (f.wire !== 2 || !f.payload) {
-      parts.push(raw)
+    p = fEnd
+
+    // Only length-delimited children can hold a renderer or a card.
+    if (fWire !== 2) {
+      if (parts) parts.push(buf.subarray(fStart, fEnd))
       continue
     }
 
-    if (AD_RENDERER_FIELDS.has(f.no)) {
-      changed = true
+    if (AD_RENDERER_FIELDS.has(fNo)) {
+      if (!parts) {
+        parts = []
+        parts.push(buf.subarray(copied, fStart))
+        copied = fEnd
+      }
+
       continue
     }
 
-    if (f.no === FRAMEWORK_UPDATE || isTextBytes(f.payload)) {
-      parts.push(raw)
+    const payload = buf.subarray(fAt, fEnd)
+
+    if (fNo === FRAMEWORK_UPDATE || isTextBytes(payload)) {
+      if (parts) parts.push(buf.subarray(fStart, fEnd))
       continue
     }
 
     const next = walk(
-      f.payload,
+      payload,
       budget,
       depth + 1,
-      f.no === RENDERER_CONTENT && !card
+      fNo === RENDERER_CONTENT && !card
     )
 
     if (next === null) {
-      changed = true
+      if (!parts) {
+        parts = []
+        parts.push(buf.subarray(copied, fStart))
+        copied = fEnd
+      }
+
       continue
     }
 
-    if (next === undefined || next === f.payload) {
-      parts.push(raw)
+    if (next === undefined || next === payload) {
+      if (parts) parts.push(buf.subarray(fStart, fEnd))
       continue
     }
 
-    changed = true
-    parts.push(encodeVarint((f.no << 3) | f.wire), encodeVarint(next.length))
+    if (!parts) {
+      parts = []
+      parts.push(buf.subarray(copied, fStart))
+      copied = fEnd
+    }
+
+    parts.push(encodeVarint((fNo << 3) | fWire), encodeVarint(next.length))
     parts.push(next)
   }
 
-  if (!changed) return buf
-
-  return concat(parts)
+  return parts ? concat(parts) : buf
 }
 
 export function cleanEnvelopeField(data: Uint8Array): Uint8Array | undefined {
@@ -336,7 +453,7 @@ export function cleanEnvelopeField(data: Uint8Array): Uint8Array | undefined {
   return out
 }
 
-export function cleanFeedEnvelope(payload: Uint8Array): Uint8Array | undefined {
+function cleanFeedEnvelope(payload: Uint8Array): Uint8Array | undefined {
   try {
     const result = walk(payload, { nodes: 0, bytes: 0 }, 0, false)
 

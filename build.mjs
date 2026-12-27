@@ -21,6 +21,43 @@ const protobufSlim = {
   }
 }
 
+/**
+ * fflate builds a 32768-entry bit-reversal table at module scope with a
+ * four-step bit-twiddle per entry. That table is a pure function of the index
+ * (bitreverse(i, 15)), so a 256/128-entry lookup plus two shifts gives the
+ * same values for a fraction of the startup cost. The table is only ever read
+ * by the inflate/deflate code, so the rewrite is transparent.
+ */
+const FFLATE_REV_LOOP =
+  /var rev = new u16\(32768\);\s*for \(var i = 0; i < 32768; \+\+i\) \{[\s\S]*?rev\[i\] = \(\(\(x & 0xFF00\) >> 8\) \| \(\(x & 0x00FF\) << 8\)\) >> 1;\s*\}/
+
+const FFLATE_REV_FAST = `var rev = new u16(32768), _rlo = new u16(256), _rhi = new u16(128);
+for (var _i = 0; _i < 256; ++_i) {
+    for (var _x = _i, _r = 0, _b = 0; _b < 8; ++_b) _r = (_r << 1) | (_x & 1), _x >>= 1;
+    _rlo[_i] = _r; if (_i < 128) _rhi[_i] = _r >> 1;
+}
+for (var i = 0; i < 32768; ++i) rev[i] = (_rlo[i & 255] << 7) | _rhi[i >> 8];`
+
+const fflateSlim = {
+  name: 'fflate-slim',
+  setup(build) {
+    build.onLoad({ filter: /fflate[\\/]esm[\\/]browser\.js$/ }, args => {
+      const source = readFileSync(args.path, 'utf8')
+
+      if (!FFLATE_REV_LOOP.test(source)) {
+        console.error(`${args.path}: fflate bit-reversal loop not found`)
+
+        return undefined
+      }
+
+      return {
+        contents: source.replace(FFLATE_REV_LOOP, FFLATE_REV_FAST),
+        loader: 'js'
+      }
+    })
+  }
+}
+
 const common = {
   bundle: true,
   alias: { '@protobuf-ts/runtime': './src/common/protobuf-ts/runtime.ts' },
@@ -39,7 +76,7 @@ for (const name of ['response', 'request', 'ump']) {
     ...common,
     entryPoints: [`src/${name}.ts`],
     outfile,
-    plugins: [protobufSlim],
+    plugins: [protobufSlim, fflateSlim],
     ...(check ? { write: false } : {})
   })
 

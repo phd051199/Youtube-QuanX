@@ -2,6 +2,11 @@ import { base64encode } from '../common/bytes'
 import { saveKeys, type Ctx } from '../platform/store'
 import type { Config } from '../protobuf/response/config'
 
+/**
+ * Capture the onesie keys the config response carries. They are stored, not
+ * patched into the response, so this always reports "unchanged" and the
+ * config body goes back out byte for byte.
+ */
 export function captureOnesieKeys(msg: Config, ctx: Ctx): boolean {
   const hot =
     msg.responseContext?.globalConfigGroup?.hotConfigGroup?.mediaHotConfig

@@ -19,14 +19,21 @@ runEntry(() => {
     ctx
   })
 
+  // Persist ad verdicts once, before deciding how to answer.
   ctx.flush()
 
   if (!known) {
     notify('YouTube Enhance', 'Script needs an update', 'Update all resources')
-    exit()
-  } else if (body) {
-    done({ headers: rewrittenHeaders(response.headers), bodyBytes: body })
-  } else {
-    exit()
+
+    return exit()
   }
+
+  if (body) {
+    return done({
+      headers: rewrittenHeaders(response.headers),
+      bodyBytes: body
+    })
+  }
+
+  exit()
 })

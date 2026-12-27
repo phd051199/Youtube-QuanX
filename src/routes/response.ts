@@ -29,14 +29,17 @@ import {
   type Transform
 } from './transforms'
 
+/** Returns the rewritten body, or undefined when the response is untouched. */
 interface Route {
   run(body: Uint8Array, ctx: Ctx): Uint8Array | undefined
 }
 
 const JSON_START = 0x7b
+const JSON_SNIFF_BYTES = 16
 
+/** Bodies are protobuf unless a `{` shows up in the first few non-space bytes. */
 function looksLikeJson(body: Uint8Array): boolean {
-  for (let i = 0; i < body.length && i < 16; i++) {
+  for (let i = 0; i < body.length && i < JSON_SNIFF_BYTES; i++) {
     const byte = body[i]
 
     if (byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d) {
@@ -68,6 +71,7 @@ function jsonRoute(transform: (root: unknown) => boolean): Route {
   }
 }
 
+/** A protobuf route, optionally with a JSON twin for clients that ask for it. */
 function route<M extends object>(
   type: MessageType<M>,
   transform: Transform<M>,
@@ -95,18 +99,19 @@ function route<M extends object>(
   }
 }
 
+/** The player response appears as JSON too, where ads live under known keys. */
+function treatPlayerJson(root: unknown): boolean {
+  const ads = stripAdsJson(root)
+  const background = grantBackgroundJson(root)
+
+  return ads || background
+}
+
+/** URL's last segment → decoder + treatment. */
 const ROUTES = new Map<string, Route>([
   ['browse', route(Browse, treatFeed)],
   ['next', route(Next, treatNext)],
-  [
-    'player',
-    route(Player, treatPlayer, root => {
-      const ads = stripAdsJson(root)
-      const background = grantBackgroundJson(root)
-
-      return ads || background
-    })
-  ],
+  ['player', route(Player, treatPlayer, treatPlayerJson)],
   ['search', route(Search, treatFeed)],
   ['reel_watch_sequence', route(Shorts, dropShortsAds)],
   ['reel_item_watch', route(ReelItemWatch, treatReelItemWatch)],
@@ -125,7 +130,9 @@ export interface DispatchInput {
 }
 
 export interface DispatchResult {
+  /** False when the URL is a route this script does not know. */
   known: boolean
+  /** Undefined when the response is untouched. */
   body: Uint8Array | undefined
 }
 
@@ -134,10 +141,10 @@ export function dispatch({
   bodyBytes,
   ctx
 }: DispatchInput): DispatchResult {
-  const route = ROUTES.get(routeSegment(routePath(url)))
+  const handler = ROUTES.get(routeSegment(routePath(url)))
 
-  if (!route) return { known: false, body: undefined }
+  if (!handler) return { known: false, body: undefined }
   if (bodyBytes == null) return { known: true, body: undefined }
 
-  return { known: true, body: route.run(bodyBytes, ctx) }
+  return { known: true, body: handler.run(bodyBytes, ctx) }
 }

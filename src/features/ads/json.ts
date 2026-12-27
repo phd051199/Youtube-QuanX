@@ -1,3 +1,4 @@
+import { ownKeys } from '../../common/object'
 import { AD_RENDERER_NAMES } from './markers'
 
 const AD_KEYS = new Set([
@@ -17,6 +18,7 @@ const AD_KEYS = new Set([
 
 const AD_RENDERERS = new Set<string>(AD_RENDERER_NAMES)
 
+/** Large opaque blobs that never contain ads worth scanning. */
 const SKIP_KEYS = new Set([
   'responseContext',
   'frameworkUpdates',
@@ -30,35 +32,34 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object'
 }
 
-function isAdEntry(entry: unknown): boolean {
-  if (!isObject(entry) || Array.isArray(entry)) return false
-  const reel = entry.reelWatchEndpoint
-
-  if (isObject(reel)) {
-    const params = reel.adClientParams
-
-    if (isObject(params) && params.isAd === true) return true
-  }
-
-  const command = entry.command
-
-  if (isObject(command)) {
-    const inner = command.reelWatchEndpoint
-
-    if (isObject(inner)) {
-      const params = inner.adClientParams
-
-      if (isObject(params) && params.isAd === true) return true
-    }
-  }
-
-  for (const key of Object.keys(entry)) {
-    if (AD_RENDERERS.has(key)) return true
-  }
-
-  return false
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && !Array.isArray(value)
 }
 
+/** `reelWatchEndpoint.adClientParams.isAd === true`, at either depth. */
+function isAdReelEndpoint(value: unknown): boolean {
+  if (!isPlainObject(value)) return false
+  const params = value.adClientParams
+
+  return isPlainObject(params) && params.isAd === true
+}
+
+function isAdEntry(entry: unknown): boolean {
+  if (!isPlainObject(entry)) return false
+
+  if (isAdReelEndpoint(entry.reelWatchEndpoint)) return true
+
+  if (
+    isPlainObject(entry.command) &&
+    isAdReelEndpoint(entry.command.reelWatchEndpoint)
+  ) {
+    return true
+  }
+
+  return ownKeys(entry).some(key => AD_RENDERERS.has(key))
+}
+
+/** Strip ad keys, ad renderers and ad entries from a parsed JSON response. */
 export function stripAdsJson(root: unknown): boolean {
   let changed = false
   let nodes = 0
@@ -69,14 +70,16 @@ export function stripAdsJson(root: unknown): boolean {
     const node = stack.pop()
 
     if (Array.isArray(node)) {
+      // Backwards so splicing never skips the neighbour behind us.
       for (let i = node.length - 1; i >= 0; i--) {
-        if (isAdEntry(node[i])) {
+        const child: unknown = node[i]
+
+        if (isAdEntry(child)) {
           node.splice(i, 1)
           changed = true
-          continue
+        } else if (isObject(child)) {
+          stack.push(child)
         }
-
-        if (isObject(node[i])) stack.push(node[i])
       }
 
       continue
@@ -84,10 +87,11 @@ export function stripAdsJson(root: unknown): boolean {
 
     if (!isObject(node)) continue
 
-    for (const key of Object.keys(node)) {
-      if (AD_KEYS.has(key)) {
-        const value = node[key]
+    for (const key of ownKeys(node)) {
+      const value = node[key]
 
+      if (AD_KEYS.has(key)) {
+        // Arrays are emptied, everything else deleted, so both shapes clean.
         if (Array.isArray(value)) {
           if (value.length > 0) {
             node[key] = []
@@ -108,9 +112,7 @@ export function stripAdsJson(root: unknown): boolean {
       }
 
       if (SKIP_KEYS.has(key)) continue
-      const child = node[key]
-
-      if (isObject(child)) stack.push(child)
+      if (isObject(value)) stack.push(value)
     }
   }
 
@@ -125,10 +127,12 @@ export function grantBackgroundJson(root: unknown): boolean {
   if (!isObject(status)) return false
   const render = status.backgroundPlayerRender
 
-  if (isObject(render)) {
-    const ability = render.backgroundAbility
-
-    if (isObject(ability) && ability.active === true) return false
+  if (
+    isObject(render) &&
+    isObject(render.backgroundAbility) &&
+    render.backgroundAbility.active === true
+  ) {
+    return false
   }
 
   status.backgroundPlayerRender = {

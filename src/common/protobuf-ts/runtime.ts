@@ -127,17 +127,7 @@ class BinaryReader {
   }
 
   bool(): boolean {
-    let value = 0
-
-    for (let i = 0; i < 10; i++) {
-      const b = this.buf[this.pos++]
-
-      if (b === undefined) throw new RangeError('premature EOF')
-      value |= b & 0x7f
-      if ((b & 0x80) === 0) return value !== 0
-    }
-
-    throw new Error('invalid varint')
+    return this.varint() !== 0
   }
 
   bytes(): Uint8Array {
@@ -409,25 +399,44 @@ function lowerCamelCase(name: string): string {
 export class MessageType<T extends object> {
   readonly typeName: string
   readonly fields: FieldInfo[]
-  readonly byNo = new Map<number, FieldInfo>()
-  readonly sorted: FieldInfo[]
+  /** Built on first read: most types are never decoded in a given run. */
+  private _byNo: Map<number, FieldInfo> | undefined
+  private _sorted: FieldInfo[] | undefined
 
   constructor(typeName: string, fields: FieldInfo[]) {
     this.typeName = typeName
-    this.fields = fields.map(field => {
-      const tag = (field.no << 3) >>> 0
+    // Explicit literal instead of `{ ...field, ... }`: the spread copies the
+    // whole object through the generic path and was the bulk of the cost of
+    // constructing the ~70 types a response bundle declares at module scope.
+    this.fields = fields.map(field => ({
+      no: field.no,
+      name: field.name,
+      kind: field.kind,
+      T: field.T,
+      repeat: field.repeat ?? RepeatType.NO,
+      opt: field.opt ?? (field.kind === 'message' && !field.repeat),
+      localName: field.localName ?? lowerCamelCase(field.name),
+      _tag: (field.no << 3) >>> 0,
+      _tagSize: varintSize((field.no << 3) >>> 0),
+      _T: field._T
+    }))
+  }
 
-      return {
-        ...field,
-        localName: field.localName ?? lowerCamelCase(field.name),
-        repeat: field.repeat ?? RepeatType.NO,
-        opt: field.opt ?? (field.kind === 'message' && !field.repeat),
-        _tag: tag,
-        _tagSize: varintSize(tag)
-      }
-    })
-    for (const field of this.fields) this.byNo.set(field.no, field)
-    this.sorted = this.fields.slice().sort((a, b) => a.no - b.no)
+  get byNo(): Map<number, FieldInfo> {
+    if (!this._byNo) {
+      const byNo = new Map<number, FieldInfo>()
+
+      for (const field of this.fields) byNo.set(field.no, field)
+      this._byNo = byNo
+    }
+
+    return this._byNo
+  }
+
+  get sorted(): FieldInfo[] {
+    this._sorted ??= this.fields.slice().sort((a, b) => a.no - b.no)
+
+    return this._sorted
   }
 
   create(value?: Partial<T>): T {

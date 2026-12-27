@@ -16,6 +16,7 @@ import {
   type Setting
 } from '../protobuf/response/setting'
 
+/** Allow background playback by enabling the player's background ability. */
 export function grantBackgroundPlayback(player: Player): boolean {
   const status = player.playabilityStatus
 
@@ -31,6 +32,7 @@ export function grantBackgroundPlayback(player: Player): boolean {
   return true
 }
 
+/** The client-setting toggle the Settings UI fires when the row is tapped. */
 function settingToggleEndpoint(boolValue: boolean) {
   return {
     setClientSettingEndpoint: {
@@ -42,11 +44,31 @@ function settingToggleEndpoint(boolValue: boolean) {
   }
 }
 
+/** The setting item a SubSetting toggles, if it toggles one at all. */
 function toggledItem(sub: SubSetting): number | undefined {
   return sub.settingBooleanRenderer?.enableServiceEndpoint
     ?.setClientSettingEndpoint?.settingData?.clientSettingEnum?.item
 }
 
+/** The Settings row for background playback, shown as the Premium feature. */
+function backgroundSettingItem(): SettingItem {
+  return SettingItem.create({
+    backgroundPlayBackSettingRenderer: BackgroundPlayBackSettingRenderer.create(
+      {
+        backgroundPlayback: true,
+        download: true,
+        downloadQualitySelection: true,
+        smartDownload: true,
+        icon: { iconType: BACKGROUND_SETTING_ICON }
+      }
+    )
+  })
+}
+
+/**
+ * Add the background-playback toggle to the Downloads category and its row to
+ * the settings list, each only when it is not already there.
+ */
 export function injectBackgroundSetting(setting: Setting): boolean {
   let bodyChanged = false
 
@@ -60,37 +82,26 @@ export function injectBackgroundSetting(setting: Setting): boolean {
       sub => toggledItem(sub) === BACKGROUND_PLAYBACK_SETTING_ITEM
     )
 
-    if (!hasToggle) {
-      parent.subSettings.push(
-        SubSetting.create({
-          settingBooleanRenderer: SettingBooleanRenderer.create({
-            itemId: 0,
-            enableServiceEndpoint: settingToggleEndpoint(true),
-            disableServiceEndpoint: settingToggleEndpoint(false)
-          })
-        })
-      )
-      bodyChanged = true
-    }
-  }
+    if (hasToggle) continue
 
-  if (
-    !setting.settingItems.some(
-      item => item.backgroundPlayBackSettingRenderer != null
-    )
-  ) {
-    setting.settingItems.push(
-      SettingItem.create({
-        backgroundPlayBackSettingRenderer:
-          BackgroundPlayBackSettingRenderer.create({
-            backgroundPlayback: true,
-            download: true,
-            downloadQualitySelection: true,
-            smartDownload: true,
-            icon: { iconType: BACKGROUND_SETTING_ICON }
-          })
+    parent.subSettings.push(
+      SubSetting.create({
+        settingBooleanRenderer: SettingBooleanRenderer.create({
+          itemId: 0,
+          enableServiceEndpoint: settingToggleEndpoint(true),
+          disableServiceEndpoint: settingToggleEndpoint(false)
+        })
       })
     )
+    bodyChanged = true
+  }
+
+  const hasRow = setting.settingItems.some(
+    item => item.backgroundPlayBackSettingRenderer != null
+  )
+
+  if (!hasRow) {
+    setting.settingItems.push(backgroundSettingItem())
     bodyChanged = true
   }
 

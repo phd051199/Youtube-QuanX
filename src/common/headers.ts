@@ -1,3 +1,4 @@
+/** Headers that stop describing the body once a script rewrites it. */
 const STALE_HEADERS = new Set([
   'content-length',
   'content-encoding',
@@ -8,10 +9,11 @@ const STALE_HEADERS = new Set([
   'cache-control'
 ])
 
-export function rewrittenHeaders(
-  headers: Record<string, string> | undefined
-): Record<string, string> {
-  const out: Record<string, string> = {}
+export type Headers = Record<string, string>
+
+/** Copy `headers`, minus the stale ones, and forbid caching the rewrite. */
+export function rewrittenHeaders(headers: Headers | undefined): Headers {
+  const out: Headers = {}
 
   for (const [name, value] of Object.entries(headers ?? {})) {
     if (!STALE_HEADERS.has(name.toLowerCase())) out[name] = value
@@ -22,8 +24,9 @@ export function rewrittenHeaders(
   return out
 }
 
+/** Case-insensitive lookup that prefers an exact match when there is one. */
 export function headerValue(
-  headers: Record<string, string>,
+  headers: Headers,
   name: string
 ): string | undefined {
   const direct = headers[name]
